@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Notifications — ReelsBook</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
+.notif-card { background:linear-gradient(145deg,#111114,#0b0b0d); border:1px solid #27272a; border-radius:16px; transition:border-color .2s, transform .2s; }
+.notif-card:hover { border-color:rgba(239,68,68,.5); transform:translateY(-1px); }
+.notif-card.unread { border-color:rgba(239,68,68,.4); background:linear-gradient(145deg,#1a0f10,#0b0b0d); }
+.notif-dot { width:9px; height:9px; border-radius:999px; background:#ef4444; box-shadow:0 0 10px rgba(239,68,68,.8); }
+.type-icon { width:36px; height:36px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:18px; }
+.tab-pill { padding:6px 14px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #27272a; background:#121214; color:#a1a1aa; }
+.tab-pill.active { background:#ef4444; border-color:#ef4444; color:#fff; }
+</style>
+</head>
+<body class="min-h-screen">
+
+<header class="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-gray-800 px-4 py-3 flex justify-between items-center">
+  <div class="flex items-center gap-3">
+    <a href="/" class="text-2xl font-black">←</a>
+    <h1 class="text-lg font-bold">Notifications</h1>
+  </div>
+  <div class="flex items-center gap-2">
+    <button id="markAllReadBtn" class="text-xs font-bold bg-gray-800 hover:bg-gray-700 px-3 py-2 rounded-lg">Mark all read</button>
+  </div>
+</header>
+
+<main class="max-w-2xl mx-auto px-4 py-6">
+  <!-- Sign-in wall -->
+  <div id="signInWall" class="hidden bg-gray-900 border border-gray-800 rounded-2xl p-8 text-center max-w-sm mx-auto mt-16">
+    <div class="text-5xl mb-3">🔔</div>
+    <h2 class="text-xl font-bold mb-2">Sign in to see notifications</h2>
+    <p class="text-sm text-gray-400 mb-5">Get notified when people follow, like, or comment.</p>
+    <a href="/" class="inline-block bg-[var(--color-primary)] text-white font-bold px-5 py-2.5 rounded-full">Go to Home →</a>
+  </div>
+
+  <div id="notifContent" class="hidden">
+    <div class="mb-5 flex items-center justify-between gap-3">
+      <div class="flex gap-2">
+        <button id="filterAll" class="tab-pill active">All</button>
+        <button id="filterUnread" class="tab-pill">Unread <span id="unreadCountLabel"></span></button>
+      </div>
+      <span id="totalLabel" class="text-xs text-gray-500"></span>
+    </div>
+
+    <div id="notifList" class="space-y-3"></div>
+
+    <div id="emptyState" class="hidden text-center py-16">
+      <div class="text-6xl mb-4">🔔</div>
+      <h3 class="text-xl font-bold mb-1">All caught up</h3>
+      <p class="text-sm text-gray-400">No notifications here yet.</p>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let me = null;
+let notifications = [];
+let currentFilter = 'all';
+
+async function loadSession() {
+  try {
+    const r = await fetch('/api/auth/session');
+    const d = await r.json();
+    me = (d && d.email) ? d : null;
+    if (me) localStorage.setItem('currentReelsUser', JSON.stringify(me));
+  } catch { me = null; }
+}
+
+function formatTime(iso) {
+  if (!iso) return '';
+  let dateStr = iso;
+  if (!dateStr.includes('Z') && !dateStr.includes('+')) dateStr = dateStr.replace(' ', 'T') + 'Z';
+  const d = new Date(dateStr), now = new Date(), diff = (now - d) / 1000;
+  if (diff < 60) return 'now';
+  if (diff < 3600) return Math.floor(diff / 60) + 'm';
+  if (diff < 86400) return Math.floor(diff / 3600) + 'h';
+  if (diff < 604800) return Math.floor(diff / 86400) + 'd';
+  return d.toLocaleDateString();
+}
+
+function typeMeta(type) {
+  if (type === 'follow') return { icon: '👤', color: 'bg-blue-500/15 text-blue-400', verb: 'started following you' };
+  if (type === 'like') return { icon: '❤️', color: 'bg-pink-500/15 text-pink-400', verb: 'liked your video' };
+  if (type === 'comment') return { icon: '💬', color: 'bg-yellow-500/15 text-yellow-400', verb: 'commented on your video' };
+  return { icon: '🔔', color: 'bg-gray-700/40 text-gray-300', verb: 'interacted with you' };
+}
+
+async function loadNotifications(silent = false) {
+  if (!me) return;
+  if (!silent) {
+    $('notifList').innerHTML = '<p class="text-center text-sm text-gray-500 py-10">Loading notifications...</p>';
+  }
+  try {
+    const r = await fetch('/api/notifications');
+    if (!r.ok) return;
+    notifications = await r.json();
+    render();
+  } catch {}
+}
+
+function render() {
+  const list = $('notifList');
+  const empty = $('emptyState');
+  list.innerHTML = '';
+
+  const unreadTotal = notifications.filter(n => !n.is_read).length;
+  $('unreadCountLabel').textContent = unreadTotal ? `(${unreadTotal})` : '';
+  $('totalLabel').textContent = `${notifications.length} total`;
+
+  const filtered = currentFilter === 'unread'
+    ? notifications.filter(n => !n.is_read)
+    : notifications;
+
+  if (!filtered.length) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  filtered.forEach(n => {
+    const meta = typeMeta(n.type);
+    const card = document.createElement('div');
+    card.className = 'notif-card p-4 flex items-start gap-3 cursor-pointer' + (n.is_read ? '' : ' unread');
+
+    const avatarWrap = document.createElement('div');
+    avatarWrap.className = 'relative shrink-0';
+    const img = document.createElement('img');
+    img.src = n.from_pic || `https://ui-avatars.com/api/?name=${encodeURIComponent(n.from_name || n.from_email || 'U')}`;
+    img.className = 'w-11 h-11 rounded-full object-cover bg-gray-800';
+    avatarWrap.appendChild(img);
+
+    if (!n.is_read) {
+      const dot = document.createElement('span');
+      dot.className = 'notif-dot absolute -top-0.5 -right-0.5';
+      avatarWrap.appendChild(dot);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'flex-1 min-w-0';
+
+    const top = document.createElement('div');
+    top.className = 'flex items-center gap-2 mb-1 flex-wrap';
+    const icon = document.createElement('span');
+    icon.className = `type-icon ${meta.color}`;
+    icon.textContent = meta.icon;
+    const name = document.createElement('p');
+    name.className = 'text-sm font-bold text-white truncate';
+    name.textContent = n.from_name || n.from_email || 'User';
+    const time = document.createElement('span');
+    time.className = 'text-[10px] text-gray-500 ml-auto';
+    time.textContent = formatTime(n.created_at);
+    top.append(icon, name, time);
+
+    const text = document.createElement('p');
+    text.className = 'text-xs text-gray-300';
+    text.textContent = meta.verb + (n.type === 'comment' && n.content ? `: "${n.content}"` : '');
+
+    body.append(top, text);
+
+    const actions = document.createElement('div');
+    actions.className = 'mt-2 flex items-center gap-2';
+
+    if (!n.is_read) {
+      const markBtn = document.createElement('button');
+      markBtn.className = 'text-[10px] font-bold bg-gray-800 hover:bg-gray-700 px-2.5 py-1 rounded-full text-gray-300';
+      markBtn.textContent = 'Mark read';
+      markBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await markRead(n.id);
+      });
+      actions.appendChild(markBtn);
+    }
+
+    body.appendChild(actions);
+
+    card.append(avatarWrap, body);
+    card.addEventListener('click', () => openNotification(n));
+    list.appendChild(card);
+  });
+}
+
+async function markRead(id) {
+  try {
+    await fetch('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    const target = notifications.find(n => n.id === id);
+    if (target) target.is_read = 1;
+    render();
+  } catch {}
+}
+
+async function markAllRead() {
+  try {
+    await fetch('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}'
+    });
+    notifications.forEach(n => n.is_read = 1);
+    render();
+  } catch {}
+}
+
+async function openNotification(n) {
+  if (!n.is_read) await markRead(n.id);
+  if (n.media_id) {
+    if (String(n.media_id).startsWith('videos/')) {
+      location.href = `/reels/index.html?focus=${encodeURIComponent(n.media_id)}`;
+      return;
+    }
+    if (String(n.media_id).startsWith('photos/')) {
+      window.open(`/media/${encodeURIComponent(n.media_id)}`, '_blank');
+      return;
+    }
+  }
+  const params = new URLSearchParams();
+  if (n.from_name) params.set('name', n.from_name);
+  if (n.from_email) params.set('email', n.from_email);
+  if (n.from_pic) params.set('pic', n.from_pic);
+  location.href = `/profile/index.html?${params.toString()}`;
+}
+
+$('markAllReadBtn').onclick = markAllRead;
+$('filterAll').onclick = () => {
+  currentFilter = 'all';
+  $('filterAll').classList.add('active');
+  $('filterUnread').classList.remove('active');
+  render();
+};
+$('filterUnread').onclick = () => {
+  currentFilter = 'unread';
+  $('filterUnread').classList.add('active');
+  $('filterAll').classList.remove('active');
+  render();
+};
+
+(async () => {
+  await loadSession();
+  if (!me) {
+    $('signInWall').classList.remove('hidden');
+    $('notifContent').classList.add('hidden');
+    return;
+  }
+  $('notifContent').classList.remove('hidden');
+  await loadNotifications();
+  setInterval(() => loadNotifications(true), 15000);
+})();
+</script>
+</body>
+</html>
