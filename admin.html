@@ -19,7 +19,6 @@ body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
 </header>
 
 <main class="max-w-5xl mx-auto">
-
   <div id="loginWall" class="bg-gray-900 border border-gray-800 rounded-xl p-8 text-center max-w-md mx-auto mt-20">
     <h2 class="text-xl font-bold mb-4">Admin Access Only</h2>
     <p class="text-gray-400 mb-6 text-sm">Sign in with your admin Google account.</p>
@@ -37,7 +36,6 @@ body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
     </div>
     <div id="reportsList" class="space-y-4"></div>
   </div>
-
 </main>
 
 <script>
@@ -161,7 +159,6 @@ async function loadAdminReports() {
     }
     const reports = await res.json();
     list.innerHTML = '';
-
     if (!reports.length) {
       const empty = document.createElement('div');
       empty.className = 'bg-gray-900 border border-gray-800 rounded-xl p-8 text-center';
@@ -172,7 +169,6 @@ async function loadAdminReports() {
       list.appendChild(empty);
       return;
     }
-
     reports.forEach(r => list.appendChild(buildReportCard(r)));
   } catch {
     list.innerHTML = '';
