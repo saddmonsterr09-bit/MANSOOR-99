@@ -11,13 +11,28 @@
   --font-body: "Inter", system-ui, sans-serif;
   --radius: 12px;
 }
+
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--color-bg); color: var(--color-text); font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
 img, video { max-width: 100%; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
 .token-border { border-color: rgba(var(--color-text-rgb), 0.15); }
 .token-border-soft { border-color: rgba(var(--color-text-rgb), 0.08); }
 .token-panel { background: var(--color-surface); }
 .token-overlay { background: rgba(var(--color-bg-rgb), 0.85); backdrop-filter: blur(10px); }
 .upload-zone.is-dragging { border-color: var(--color-primary); background: rgba(var(--color-primary-rgb), 0.1); }
+
+/* Modern scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
