@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'reelsbook-v4'; // Version update kiya
+const CACHE_VERSION = 'reelsbook-v5'; // Version update kiya
 const STATIC_CACHE  = CACHE_VERSION + '-static';
 const CDN_CACHE     = CACHE_VERSION + '-cdn';
 const RUNTIME_CACHE = CACHE_VERSION + '-runtime';
