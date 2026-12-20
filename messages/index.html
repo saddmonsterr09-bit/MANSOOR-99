@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Messages — ReelsBook</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
+.chat-bubble { max-width:85%; border-radius:16px; padding:8px 12px; font-size:14px; line-height:1.45; word-wrap:break-word; }
+.chat-bubble.mine { background:#ef4444; color:#fff; margin-left:auto; border-bottom-right-radius:4px; }
+.chat-bubble.theirs { background:#27272a; color:#fff; margin-right:auto; border-bottom-left-radius:4px; }
+.chat-time { font-size:10px; opacity:.7; margin-top:2px; }
+.unread-dot { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:#ef4444; color:#fff; font-size:11px; font-weight:700; }
+.media-card { background:rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.12); border-radius:12px; overflow:hidden; max-width:240px; }
+.media-card video, .media-card img { width:100%; aspect-ratio:9/16; object-fit:cover; display:block; background:#000; cursor:pointer; }
+.reaction-bar { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+.reaction-pill { display:inline-flex; align-items:center; gap:3px; background:rgba(0,0,0,.5); border:1px solid rgba(255,255,255,.15); border-radius:999px; padding:2px 7px; font-size:12px; cursor:pointer; }
+.reaction-pill.active { border-color:#ef4444; background:rgba(239,68,68,.2); }
+.modal-overlay { position:fixed; inset:0; z-index:100; background:rgba(0,0,0,.85); display:flex; align-items:flex-end; justify-content:center; }
+.modal-content { background:#18181b; width:100%; max-width:560px; max-height:85vh; border-radius:16px 16px 0 0; display:flex; flex-direction:column; }
+.icon-badge { position:absolute; top:-4px; right:-6px; background:#ef4444; color:#fff; font-size:10px; font-weight:bold; min-width:16px; height:16px; display:flex; align-items:center; justify-content:center; border-radius:8px; padding:0 4px; }
+</style>
+</head>
+<body class="min-h-[100svh] flex flex-col">
+
+<header class="sticky top-0 z-30 bg-black/95 backdrop-blur border-b border-gray-800 px-4 py-3 flex justify-between items-center">
+  <div class="flex items-center gap-3">
+    <a href="/" class="text-2xl font-black">←</a>
+    <h1 class="text-lg font-bold">Messages</h1>
+  </div>
+  <div class="flex items-center gap-4">
+    <a href="/notifications/index.html" class="relative text-white">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+      <span id="headerNotifBadge" class="icon-badge hidden">0</span>
+    </a>
+  </div>
+</header>
+
+<!-- Sign-in wall -->
+<div id="signInWall" class="hidden flex-1 flex items-center justify-center p-6">
+  <div class="bg-gray-900 border border-gray-800 rounded-2xl p-8 text-center max-w-sm w-full">
+    <div class="text-5xl mb-3">💬</div>
+    <h2 class="text-xl font-bold mb-2">Sign in to use Messages</h2>
+    <p class="text-sm text-gray-400 mb-5">Share reels, chat with friends, and react to videos.</p>
+    <a href="/" class="inline-block bg-[var(--color-primary)] text-white font-bold px-5 py-2.5 rounded-full">Go to Home →</a>
+  </div>
+</div>
+
+<main id="appMain" class="flex-1 min-h-0 grid md:grid-cols-[340px_1fr] max-w-6xl w-full mx-auto">
+  <!-- Sidebar -->
+  <aside id="sidebar" class="border-r border-gray-800 flex flex-col min-h-0">
+    <div class="p-3 border-b border-gray-800">
+      <input id="userSearchInput" type="text" placeholder="Search people to start a chat..."
+        class="w-full rounded-xl bg-gray-900 border border-gray-800 px-4 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]">
+    </div>
+    <div id="userSearchResults" class="hidden p-3 space-y-2 max-h-60 overflow-y-auto border-b border-gray-800"></div>
+    <div class="px-4 py-2 text-xs font-bold uppercase tracking-widest text-gray-500">Conversations</div>
+    <div id="conversationsList" class="flex-1 overflow-y-auto p-2 space-y-1"></div>
+    <p id="noConversations" class="text-center text-xs text-gray-500 p-6 hidden">No conversations yet. Search people above to chat.</p>
+  </aside>
+
+  <!-- Chat panel -->
+  <section class="flex flex-col min-h-0 relative">
+    <div id="emptyChatState" class="flex-1 flex items-center justify-center text-center p-8">
+      <div>
+        <div class="text-6xl mb-3">📨</div>
+        <h3 class="text-lg font-bold">Select a conversation</h3>
+        <p class="text-sm text-gray-400 mt-1">Or search people to start a new chat.</p>
+      </div>
+    </div>
+
+    <div id="activeChat" class="hidden flex-1 flex-col min-h-0">
+      <!-- Chat header -->
+      <div class="flex items-center gap-3 px-4 py-3 border-b border-gray-800 bg-black/95">
+        <button id="backToSidebarBtn" class="md:hidden text-2xl text-gray-400">←</button>
+        <img id="chatPeerPic" src="" class="w-10 h-10 rounded-full bg-gray-800 object-cover">
+        <div class="min-w-0 flex-1">
+          <p id="chatPeerName" class="font-bold truncate"></p>
+          <p id="chatPeerEmail" class="text-xs text-gray-400 truncate"></p>
+        </div>
+        <button id="openSharePickerBtn" class="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold px-3 py-2 rounded-lg">🎬 Share Reel</button>
+      </div>
+
+      <!-- Messages list -->
+      <div id="msgList" class="flex-1 overflow-y-auto p-4 space-y-3"></div>
+
+      <!-- Composer -->
+      <form id="msgForm" class="border-t border-gray-800 p-3 bg-black/95">
+        <div id="composerMediaChip" class="hidden mb-2 flex items-center gap-2 bg-gray-900 border border-gray-800 rounded-xl p-2">
+          <div id="composerMediaThumb" class="w-10 h-10 rounded-lg bg-gray-800 overflow-hidden shrink-0"></div>
+          <div class="min-w-0 flex-1">
+            <p id="composerMediaTitle" class="text-xs font-bold truncate"></p>
+            <p id="composerMediaMeta" class="text-[10px] text-gray-400 truncate"></p>
+          </div>
+          <button id="removeComposerMediaBtn" type="button" class="text-gray-400 text-xl px-2">×</button>
+        </div>
+        <div class="flex gap-2">
+          <input id="msgInput" class="flex-1 rounded-xl bg-gray-900 border border-gray-800 px-4 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" placeholder="Write a message..." autocomplete="off">
+          <button type="submit" class="bg-[var(--color-primary)] hover:brightness-110 text-white px-5 py-2.5 rounded-xl font-bold text-sm">Send</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</main>
+
+<!-- Share Picker Modal -->
+<div id="sharePickerModal" class="modal-overlay hidden">
+  <div class="modal-content">
+    <div class="flex justify-between items-center px-4 py-3 border-b border-gray-800">
+      <h3 class="text-lg font-bold">Share from Gallery / Reels / Feeds</h3>
+      <button id="closeSharePickerBtn" class="text-2xl text-gray-400 px-2">×</button>
+    </div>
+    <div class="px-4 py-2 flex gap-2 border-b border-gray-800 overflow-x-auto">
+      <button data-filter="all" class="share-filter-btn text-xs font-bold px-3 py-1.5 rounded-full bg-[var(--color-primary)] text-white">All</button>
+      <button data-filter="video" class="share-filter-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-800 text-gray-300">Reels/Videos</button>
+      <button data-filter="photo" class="share-filter-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-800 text-gray-300">Photos</button>
+      <button data-filter="mine" class="share-filter-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-800 text-gray-300">My Uploads</button>
+    </div>
+    <div id="sharePickerGrid" class="flex-1 overflow-y-auto p-4 grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+    <p id="sharePickerStatus" class="text-xs text-center text-gray-400 pb-3"></p>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const REACTIONS = ['❤️','🔥','😂','👍','😮','👏','💯'];
+const visitorId = (() => {
+  let v = localStorage.getItem('ReelsbookVisitorId');
+  if (!v) { v = crypto.randomUUID(); localStorage.setItem('ReelsbookVisitorId', v); }
+  return v;
+})();
+
+let me = null;
+let conversations = [];
+let activePeer = null;
+let messages = [];
+let selectedShareMedia = null;
+let shareFilter = 'all';
+let allMedia = [];
+let msgPollTimer = null;
+let convPollTimer = null;
+
+async function loadSession() {
+  try {
+    const r = await fetch('/api/auth/session');
+    const d = await r.json();
+    me = (d && d.email) ? d : null;
+    if (me) localStorage.setItem('currentReelsUser', JSON.stringify(me));
+  } catch { me = null; }
+}
+
+function formatTime(iso) {
+  if (!iso) return '';
+  let dateStr = iso;
+  if (!dateStr.includes('Z') && !dateStr.includes('+')) dateStr = dateStr.replace(' ', 'T') + 'Z';
+  const d = new Date(dateStr), now = new Date(), diff = (now - d) / 1000;
+  if (diff < 60) return 'now';
+  if (diff < 3600) return Math.floor(diff / 60) + 'm';
+  if (diff < 86400) return Math.floor(diff / 3600) + 'h';
+  if (diff < 604800) return Math.floor(diff / 86400) + 'd';
+  return d.toLocaleDateString();
+}
+
+async function updateHeaderBadges() {
+  if (!me) return;
+  try {
+    const [nr, cr] = await Promise.all([
+      fetch('/api/notifications?unread=1'),
+      fetch('/api/conversations')
+    ]);
+    if (nr.ok) {
+      const notifs = await nr.json();
+      const nb = $('headerNotifBadge');
+      if (notifs.length) {
+        nb.textContent = notifs.length > 9 ? '9+' : notifs.length;
+        nb.classList.remove('hidden');
+      } else nb.classList.add('hidden');
+    }
+    if (cr.ok) {
+      const convs = await cr.json();
+      const unread = convs.reduce((s, c) => s + (c.unread || 0), 0);
+      const mb = $('headerMsgBadge');
+      if (mb) {
+        if (unread) {
+          mb.textContent = unread > 9 ? '9+' : unread;
+          mb.classList.remove('hidden');
+        } else mb.classList.add('hidden');
+      }
+    }
+  } catch {}
+}
+
+async function loadConversations() {
+  try {
+    const r = await fetch('/api/conversations');
+    if (!r.ok) return;
+    conversations = await r.json();
+    renderConversations();
+  } catch {}
+}
+
+function renderConversations() {
+  const list = $('conversationsList');
+  const empty = $('noConversations');
+  list.innerHTML = '';
+  if (!conversations.length) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  conversations.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-3 p-2.5 rounded-xl cursor-pointer hover:bg-gray-900 transition border ' +
+      (activePeer && activePeer.email.toLowerCase() === c.email.toLowerCase() ? 'border-[var(--color-primary)]/40 bg-gray-900' : 'border-transparent');
+    const img = document.createElement('img');
+    img.src = c.picture || `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name || c.email)}`;
+    img.className = 'w-11 h-11 rounded-full object-cover shrink-0 bg-gray-800';
+    const info = document.createElement('div');
+    info.className = 'min-w-0 flex-1';
+    const top = document.createElement('div');
+    top.className = 'flex justify-between items-baseline gap-2';
+    const name = document.createElement('p');
+    name.className = 'font-semibold text-sm truncate';
+    name.textContent = c.name || c.email;
+    const time = document.createElement('span');
+    time.className = 'text-[10px] text-gray-500 whitespace-nowrap';
+    time.textContent = formatTime(c.lastAt);
+    top.append(name, time);
+    const bottom = document.createElement('div');
+    bottom.className = 'flex justify-between items-center gap-2 mt-0.5';
+    const last = document.createElement('p');
+    last.className = 'text-xs text-gray-400 truncate';
+    last.textContent = (c.lastFromMe ? 'You: ' : '') + (c.lastMessage || '');
+    bottom.append(last);
+    if (c.unread > 0) {
+      const dot = document.createElement('span');
+      dot.className = 'unread-dot';
+      dot.textContent = c.unread;
+      bottom.appendChild(dot);
+    }
+    info.append(top, bottom);
+    row.append(img, info);
+    row.addEventListener('click', () => openChat(c));
+    list.appendChild(row);
+  });
+}
+
+async function searchUsers(q) {
+  const box = $('userSearchResults');
+  if (!q) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = '<p class="text-xs text-gray-500">Searching...</p>';
+  try {
+    const r = await fetch(`/api/users/list?q=${encodeURIComponent(q)}`);
+    const users = await r.json();
+    box.innerHTML = '';
+    if (!users.length) {
+      box.innerHTML = '<p class="text-xs text-gray-500">No users found.</p>';
+      return;
+    }
+    users.forEach(u => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'w-full flex items-center gap-3 p-2 rounded-lg bg-gray-900 hover:bg-gray-800 text-left';
+      const img = document.createElement('img');
+      img.src = u.picture || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name || u.email)}`;
+      img.className = 'w-9 h-9 rounded-full object-cover';
+      const info = document.createElement('div');
+      info.className = 'min-w-0 flex-1';
+      const name = document.createElement('p');
+      name.className = 'text-sm font-bold truncate';
+      name.textContent = u.name || u.email;
+      const email = document.createElement('p');
+      email.className = 'text-xs text-gray-400 truncate';
+      email.textContent = u.email;
+      info.append(name, email);
+      row.append(img, info);
+      row.addEventListener('click', () => {
+        box.classList.add('hidden');
+        $('userSearchInput').value = '';
+        openChat({ email: u.email, name: u.name, picture: u.picture });
+      });
+      box.appendChild(row);
+    });
+  } catch {
+    box.innerHTML = '<p class="text-xs text-red-400">Search failed.</p>';
+  }
+}
+
+let searchTimeout;
+$('userSearchInput').addEventListener('input', () => {
+  clearTimeout(searchTimeout);
+  const q = $('userSearchInput').value.trim();
+  searchTimeout = setTimeout(() => searchUsers(q), 350);
+});
+
+function openChat(peer) {
+  activePeer = peer;
+  $('emptyChatState').classList.add('hidden');
+  $('activeChat').classList.remove('hidden');
+  $('activeChat').classList.add('flex');
+  $('chatPeerName').textContent = peer.name || peer.email;
+  $('chatPeerEmail').textContent = peer.email;
+  const pic = $('chatPeerPic');
+  pic.src = peer.picture || `https://ui-avatars.com/api/?name=${encodeURIComponent(peer.name || peer.email)}`;
+
+  // Mobile toggle
+  if (window.innerWidth < 768) {
+    $('sidebar').classList.add('hidden');
+  } else {
+    $('sidebar').classList.remove('hidden');
+  }
+
+  renderConversations();
+  loadMessages();
+
+  if (msgPollTimer) clearInterval(msgPollTimer);
+  msgPollTimer = setInterval(() => {
+    if (activePeer) loadMessages(true);
+  }, 4000);
+}
+
+$('backToSidebarBtn').onclick = () => {
+  $('sidebar').classList.remove('hidden');
+  $('activeChat').classList.add('hidden');
+  $('activeChat').classList.remove('flex');
+  activePeer = null;
+  if (msgPollTimer) { clearInterval(msgPollTimer); msgPollTimer = null; }
+  loadConversations();
+};
+
+function scrollToBottomIfNear() {
+  const list = $('msgList');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  return nearBottom;
+}
+
+async function loadMessages(silent = false) {
+  if (!activePeer || !me) return;
+  try {
+    const r = await fetch(`/api/messages?with=${encodeURIComponent(activePeer.email)}`);
+    if (!r.ok) return;
+    const data = await r.json();
+    const near = scrollToBottomIfNear();
+    messages = data;
+    renderMessages();
+    if (!silent || near) {
+      const list = $('msgList');
+      list.scrollTop = list.scrollHeight;
+    }
+  } catch {}
+}
+
+async function loadLikeStateFor(mediaId, btn) {
+  try {
+    const r = await fetch(`/api/likes?mediaId=${encodeURIComponent(mediaId)}&visitorId=${encodeURIComponent(visitorId)}`);
+    if (r.ok) {
+      const d = await r.json();
+      btn.querySelector('.like-count').textContent = d.count;
+      btn.querySelector('.like-icon').textContent = d.liked ? '♥' : '♡';
+      btn.querySelector('.like-icon').style.color = d.liked ? '#ec4899' : 'inherit';
+      btn.setAttribute('aria-pressed', String(d.liked));
+    }
+  } catch {}
+}
+
+function renderMessages() {
+  const list = $('msgList');
+  list.innerHTML = '';
+  if (!messages.length) {
+    const p = document.createElement('p');
+    p.className = 'text-center text-xs text-gray-500 py-8';
+    p.textContent = 'No messages yet. Say hi!';
+    list.appendChild(p);
+    return;
+  }
+
+  messages.forEach(m => {
+    const mine = m.sender === me.email;
+    const wrap = document.createElement('div');
+    wrap.className = 'flex flex-col ' + (mine ? 'items-end' : 'items-start');
+
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-bubble ' + (mine ? 'mine' : 'theirs');
+
+    if (m.media_id) {
+      const mediaCard = document.createElement('div');
+      mediaCard.className = 'media-card mb-2';
+
+      if (m.media_type === 'photo') {
+        const img = document.createElement('img');
+        img.src = m.media_url;
+        img.alt = m.media_title || 'Photo';
+        img.addEventListener('click', () => window.open(m.media_url, '_blank'));
+        mediaCard.appendChild(img);
+      } else {
+        const vid = document.createElement('video');
+        vid.src = m.media_url + '#t=0.1';
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.addEventListener('click', () => {
+          if (vid.paused) vid.play().catch(() => {});
+          else vid.pause();
+        });
+        mediaCard.appendChild(vid);
+      }
+
+      const mediaInfo = document.createElement('div');
+      mediaInfo.className = 'p-2';
+      const t = document.createElement('p');
+      t.className = 'text-xs font-bold truncate text-white';
+      t.textContent = m.media_title || 'Shared reel';
+      const c = document.createElement('p');
+      c.className = 'text-[10px] text-gray-400 truncate';
+      c.textContent = `by ${m.media_creator || 'Anonymous'}`;
+      mediaInfo.append(t, c);
+
+      const actions = document.createElement('div');
+      actions.className = 'flex flex-wrap items-center gap-1.5 mt-1.5';
+
+      const openBtn = document.createElement('a');
+      openBtn.className = 'text-[10px] font-bold bg-black/60 border border-white/20 rounded-full px-2 py-1 text-white';
+      if (m.media_type === 'photo') {
+        openBtn.href = m.media_url;
+        openBtn.target = '_blank';
+        openBtn.textContent = '🖼️ Open';
+      } else {
+        openBtn.href = `/reels/index.html?focus=${encodeURIComponent(m.media_id)}`;
+        openBtn.textContent = '▶ Open Reel';
+      }
+
+      const likeBtn = document.createElement('button');
+      likeBtn.type = 'button';
+      likeBtn.className = 'text-[10px] font-bold bg-black/60 border border-white/20 rounded-full px-2 py-1 text-white inline-flex items-center gap-1';
+      likeBtn.innerHTML = '<span class="like-icon">♡</span><span class="like-count">0</span>';
+      loadLikeStateFor(m.media_id, likeBtn);
+      likeBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        likeBtn.disabled = true;
+        try {
+          const r = await fetch('/api/likes', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ mediaId: m.media_id, visitorId })
+          });
+          const d = await r.json();
+          if (r.ok) {
+            likeBtn.querySelector('.like-count').textContent = d.count;
+            likeBtn.querySelector('.like-icon').textContent = d.liked ? '♥' : '♡';
+            likeBtn.querySelector('.like-icon').style.color = d.liked ? '#ec4899' : 'inherit';
+          }
+        } catch {}
+        finally { likeBtn.disabled = false; }
+      });
+
+      actions.append(openBtn, likeBtn);
+      mediaInfo.appendChild(actions);
+      mediaCard.appendChild(mediaInfo);
+      bubble.appendChild(mediaCard);
+    }
+
+    if (m.body) {
+      const text = document.createElement('p');
+      text.className = 'whitespace-pre-wrap break-words';
+      text.textContent = m.body;
+      bubble.appendChild(text);
+    }
+
+    // Reactions bar
+    const reactionBar = document.createElement('div');
+    reactionBar.className = 'reaction-bar';
+
+    const reactions = m.reactions || {};
+    REACTIONS.forEach(emoji => {
+      const arr = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+      const count = arr.length;
+      const mineReacted = arr.includes(me.email);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'reaction-pill' + (mineReacted ? ' active' : '');
+      btn.innerHTML = `<span>${emoji}</span>${count ? `<span>${esc(count)}</span>` : ''}`;
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        btn.disabled = true;
+        try {
+          const r = await fetch('/api/messages/react', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: m.id, emoji })
+          });
+          if (r.ok) {
+            const d = await r.json();
+            m.reactions = d.reactions;
+            renderMessages();
+            const listEl = $('msgList');
+            listEl.scrollTop = listEl.scrollHeight;
+          }
+        } catch {}
+        finally { btn.disabled = false; }
+      });
+      reactionBar.appendChild(btn);
+    });
+
+    bubble.appendChild(reactionBar);
+
+    const meta = document.createElement('div');
+    meta.className = 'chat-time flex items-center gap-2 ' + (mine ? 'justify-end' : 'justify-start');
+    const time = document.createElement('span');
+    time.textContent = formatTime(m.created_at);
+    meta.appendChild(time);
+
+    if (mine) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'text-[10px] text-red-300 hover:text-white underline';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('Delete this message?')) return;
+        try {
+          const r = await fetch('/api/messages/delete', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: m.id })
+          });
+          if (r.ok) {
+            messages = messages.filter(x => x.id !== m.id);
+            renderMessages();
+            loadConversations();
+          }
+        } catch {}
+      });
+      meta.appendChild(delBtn);
+    }
+
+    wrap.append(bubble, meta);
+    list.appendChild(wrap);
+  });
+}
+
+// Composer media chip
+function setComposerMedia(media) {
+  selectedShareMedia = media;
+  const chip = $('composerMediaChip');
+  if (!media) {
+    chip.classList.add('hidden');
+    return;
+  }
+  chip.classList.remove('hidden');
+  $('composerMediaTitle').textContent = media.title || 'Untitled';
+  $('composerMediaMeta').textContent = `${media.type === 'photo' ? 'Photo' : 'Reel/Video'} · ${media.creator || 'Anonymous'}`;
+  const thumb = $('composerMediaThumb');
+  thumb.innerHTML = '';
+  if (media.type === 'photo') {
+    const img = document.createElement('img');
+    img.src = media.url;
+    img.className = 'w-full h-full object-cover';
+    thumb.appendChild(img);
+  } else {
+    const v = document.createElement('video');
+    v.src = media.url + '#t=0.1';
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'metadata';
+    v.className = 'w-full h-full object-cover';
+    thumb.appendChild(v);
+  }
+}
+
+$('removeComposerMediaBtn').onclick = () => setComposerMedia(null);
+
+$('msgForm').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!activePeer || !me) return;
+  const input = $('msgInput');
+  const body = input.value.trim();
+  if (!body && !selectedShareMedia) return;
+  try {
+    const r = await fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        to: activePeer.email,
+        body,
+        mediaId: selectedShareMedia ? selectedShareMedia.key : null
+      })
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      alert(d.error || 'Could not send message');
+      return;
+    }
+    input.value = '';
+    setComposerMedia(null);
+    await loadMessages();
+    await loadConversations();
+    const list = $('msgList');
+    list.scrollTop = list.scrollHeight;
+  } catch { alert('Network error'); }
+};
+
+// Share picker
+$('openSharePickerBtn').onclick = async () => {
+  if (!activePeer) return;
+  $('sharePickerModal').classList.remove('hidden');
+  $('sharePickerStatus').textContent = 'Loading gallery...';
+  try {
+    const r = await fetch('/api/media');
+    allMedia = r.ok ? await r.json() : [];
+    renderSharePicker();
+    $('sharePickerStatus').textContent = '';
+  } catch {
+    $('sharePickerStatus').textContent = 'Failed to load media.';
+  }
+};
+$('closeSharePickerBtn').onclick = () => $('sharePickerModal').classList.add('hidden');
+
+document.querySelectorAll('.share-filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    shareFilter = btn.dataset.filter;
+    document.querySelectorAll('.share-filter-btn').forEach(b => {
+      b.classList.remove('bg-[var(--color-primary)]', 'text-white');
+      b.classList.add('bg-gray-800', 'text-gray-300');
+    });
+    btn.classList.remove('bg-gray-800', 'text-gray-300');
+    btn.classList.add('bg-[var(--color-primary)]', 'text-white');
+    renderSharePicker();
+  });
+});
+
+function renderSharePicker() {
+  const grid = $('sharePickerGrid');
+  grid.innerHTML = '';
+  let items = [...allMedia];
+  if (shareFilter === 'video') items = items.filter(i => i.type === 'video');
+  else if (shareFilter === 'photo') items = items.filter(i => i.type === 'photo');
+  else if (shareFilter === 'mine') items = items.filter(i => me && i.creatorEmail && i.creatorEmail.toLowerCase() === me.email);
+
+  if (!items.length) {
+    grid.innerHTML = '<p class="col-span-full text-center text-xs text-gray-500 py-8">No media found.</p>';
+    return;
+  }
+
+  items.forEach(item => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'text-left bg-gray-900 border border-gray-800 hover:border-[var(--color-primary)] rounded-xl overflow-hidden';
+    const preview = document.createElement('div');
+    preview.className = 'aspect-[9/12] bg-black overflow-hidden';
+    if (item.type === 'photo') {
+      const img = document.createElement('img');
+      img.src = item.url;
+      img.className = 'w-full h-full object-cover';
+      preview.appendChild(img);
+    } else {
+      const vid = document.createElement('video');
+      vid.src = item.url + '#t=0.1';
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      vid.className = 'w-full h-full object-cover';
+      preview.appendChild(vid);
+    }
+    const info = document.createElement('div');
+    info.className = 'p-2';
+    const t = document.createElement('p');
+    t.className = 'text-xs font-bold truncate';
+    t.textContent = item.title || 'Untitled';
+    const c = document.createElement('p');
+    c.className = 'text-[10px] text-gray-400 truncate';
+    c.textContent = item.creator || 'Anonymous';
+    info.append(t, c);
+    card.append(preview, info);
+    card.addEventListener('click', () => {
+      setComposerMedia(item);
+      $('sharePickerModal').classList.add('hidden');
+    });
+    grid.appendChild(card);
+  });
+}
+
+function handleUrlParams() {
+  const params = new URLSearchParams(location.search);
+  const withEmail = (params.get('with') || '').toLowerCase();
+  const name = params.get('name') || '';
+  const pic = params.get('pic') || '';
+  const shareKey = params.get('shareKey') || '';
+
+  if (withEmail) {
+    openChat({ email: withEmail, name: name || withEmail, picture: pic });
+  }
+  if (shareKey) {
+    // Preload share media after open or load picker
+    fetch('/api/media').then(r => r.json()).then(items => {
+      const found = (items || []).find(i => i.key === shareKey);
+      if (found && activePeer) setComposerMedia(found);
+    }).catch(() => {});
+  }
+}
+
+(async () => {
+  await loadSession();
+  if (!me) {
+    $('signInWall').classList.remove('hidden');
+    $('appMain').classList.add('hidden');
+    return;
+  }
+  $('appMain').classList.remove('hidden');
+  await loadConversations();
+  handleUrlParams();
+  updateHeaderBadges();
+  convPollTimer = setInterval(loadConversations, 12000);
+  setInterval(updateHeaderBadges, 20000);
+})();
+</script>
+</body>
+</html>
