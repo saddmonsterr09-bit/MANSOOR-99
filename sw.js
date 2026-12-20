@@ -1,11 +1,13 @@
-const CACHE_VERSION = 'reelsbook-v5'; // Version update kiya
+const CACHE_VERSION = 'reelsbook-v6';
 const STATIC_CACHE  = CACHE_VERSION + '-static';
 const CDN_CACHE     = CACHE_VERSION + '-cdn';
 const RUNTIME_CACHE = CACHE_VERSION + '-runtime';
 
 const PRECACHE_ASSETS = [
   '/', '/index.html', '/theme.css', '/manifest.json', '/icon.png', '/SAD.jpg',
-  '/reels/index.html', '/profile/index.html'
+  '/reels/index.html', '/profile/index.html', '/search/index.html',
+  '/messages/index.html', '/notifications/index.html', '/admin.html',
+  '/terms.html', '/privacy.html'
 ];
 
 const CACHEABLE_CDN = [
@@ -19,7 +21,10 @@ self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(STATIC_CACHE);
     await Promise.all(PRECACHE_ASSETS.map(async (url) => {
-      try { const res = await fetch(url, { cache: 'reload' }); if (res.ok) await cache.put(url, res); } catch (e) {}
+      try {
+        const res = await fetch(url, { cache: 'reload' });
+        if (res.ok) await cache.put(url, res);
+      } catch (e) {}
     }));
     self.skipWaiting();
   })());
@@ -55,8 +60,13 @@ async function cacheFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(req);
   if (cached) return cached;
-  try { const res = await fetch(req); if (res && res.ok) cache.put(req, res.clone()); return res; } 
-  catch { return new Response('', { status: 503 }); }
+  try {
+    const res = await fetch(req);
+    if (res && res.ok) cache.put(req, res.clone());
+    return res;
+  } catch {
+    return new Response('', { status: 503 });
+  }
 }
 
 async function networkFirstHtml(req) {
@@ -77,6 +87,11 @@ async function networkFirstHtml(req) {
 async function staleWhileRevalidate(req, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(req);
-  const networkPromise = fetch(req).then((res) => { if (res && res.ok) cache.put(req, res.clone()); return res; }).catch(() => cached || new Response('', { status: 503 }));
+  const networkPromise = fetch(req)
+    .then((res) => {
+      if (res && res.ok) cache.put(req, res.clone());
+      return res;
+    })
+    .catch(() => cached || new Response('', { status: 503 }));
   return cached || networkPromise;
 }
