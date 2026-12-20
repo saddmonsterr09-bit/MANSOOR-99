@@ -9,10 +9,11 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
 body {
-    -webkit-touch-callout: none; -webkit-user-select: none; -khtml-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
-    background:#000; color:#fff; font-family:'Inter',sans-serif; padding-bottom: 75px;
+  -webkit-touch-callout: none; -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
+  background:#000; color:#fff; font-family:'Inter',sans-serif; padding-bottom:75px;
 }
 input, textarea { -webkit-user-select: text; user-select: text; }
+.icon-badge { position:absolute; top:-4px; right:-6px; background:#ef4444; color:#fff; font-size:10px; font-weight:bold; min-width:16px; height:16px; display:flex; align-items:center; justify-content:center; border-radius:8px; padding:0 4px; }
 </style>
 </head>
 <body class="min-h-screen">
@@ -20,135 +21,186 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 <header class="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-gray-800 px-4 py-3 flex justify-between items-center">
   <a href="/" class="text-2xl font-black">←</a>
   <h1 class="text-lg font-bold">Search People</h1>
-  <div class="w-8"></div>
+  <div class="flex items-center gap-4">
+    <a href="/notifications/index.html" class="relative text-white">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+      <span id="headerNotifBadge" class="icon-badge hidden">0</span>
+    </a>
+    <a href="/messages/index.html" class="relative text-white">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+      <span id="headerMsgBadge" class="icon-badge hidden">0</span>
+    </a>
+  </div>
 </header>
 
 <main class="max-w-xl mx-auto px-4 py-6">
   <div class="mb-6">
     <input id="searchInput" type="text" placeholder="Search by name or email…" class="w-full rounded-xl bg-gray-800 border border-gray-700 px-5 py-3 text-sm outline-none focus:border-[var(--color-primary)] transition">
   </div>
-
   <div id="resultsList" class="space-y-2"></div>
-  
   <div id="statusText" class="text-center text-sm text-gray-400 py-10">
     Type a name to start searching...
   </div>
 </main>
 
-<!-- Bottom Navigation -->
 <nav class="fixed bottom-0 inset-x-0 z-40 bg-black border-t border-gray-800 flex justify-around items-center py-2" style="padding-bottom:max(.75rem,env(safe-area-inset-bottom))">
-    <a href="/" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l9-9 9 9M5 10v10h14V10"/></svg>
-        <span class="text-[10px]">Home</span>
-    </a>
-    <a href="/search/index.html" class="text-white flex flex-col items-center gap-1">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-        <span class="text-[10px]">Search</span>
-    </a>
-    <a href="/#upload" class="bg-[var(--color-primary)] text-white rounded-lg p-2">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-    </a>
-    <a href="/reels/index.html" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><circle cx="12" cy="12" r="9" stroke-width="2"/></svg>
-        <span class="text-[10px]">Reels</span>
-    </a>
-    <a href="/profile/index.html" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-        <span class="text-[10px]">Profile</span>
-    </a>
+  <a href="/" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
+    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l9-9 9 9M5 10v10h14V10"/></svg>
+    <span class="text-[10px]">Home</span>
+  </a>
+  <a href="/search/index.html" class="text-white flex flex-col items-center gap-1">
+    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+    <span class="text-[10px]">Search</span>
+  </a>
+  <a href="/#upload" class="bg-[var(--color-primary)] text-white rounded-lg p-2">
+    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+  </a>
+  <a href="/reels/index.html" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
+    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><circle cx="12" cy="12" r="9" stroke-width="2"/></svg>
+    <span class="text-[10px]">Reels</span>
+  </a>
+  <a href="/profile/index.html" class="text-gray-400 hover:text-white flex flex-col items-center gap-1">
+    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+    <span class="text-[10px]">Profile</span>
+  </a>
 </nav>
 
 <script>
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('selectstart', e => e.preventDefault());
 
-let me = null;
-try { const stored = localStorage.getItem('currentReelsUser'); if (stored && stored !== 'undefined') me = JSON.parse(stored); } catch(e) {}
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const searchInput = document.getElementById('searchInput');
-const resultsList = document.getElementById('resultsList');
-const statusText = document.getElementById('statusText');
+let me = null;
+const searchInput = $('searchInput');
+const resultsList = $('resultsList');
+const statusText = $('statusText');
 let searchTimeout;
+
+async function loadSession() {
+  try {
+    const r = await fetch('/api/auth/session');
+    const d = await r.json();
+    me = (d && d.email) ? d : null;
+    if (me) localStorage.setItem('currentReelsUser', JSON.stringify(me));
+  } catch { me = null; }
+}
+
+async function updateHeaderBadges() {
+  if (!me) {
+    $('headerNotifBadge').classList.add('hidden');
+    $('headerMsgBadge').classList.add('hidden');
+    return;
+  }
+  try {
+    const [nr, cr] = await Promise.all([
+      fetch('/api/notifications?unread=1'),
+      fetch('/api/conversations')
+    ]);
+    if (nr.ok) {
+      const notifs = await nr.json();
+      const nb = $('headerNotifBadge');
+      if (notifs.length) {
+        nb.textContent = notifs.length > 9 ? '9+' : notifs.length;
+        nb.classList.remove('hidden');
+      } else nb.classList.add('hidden');
+    }
+    if (cr.ok) {
+      const convs = await cr.json();
+      const unread = convs.reduce((s, c) => s + (c.unread || 0), 0);
+      const mb = $('headerMsgBadge');
+      if (unread) {
+        mb.textContent = unread > 9 ? '9+' : unread;
+        mb.classList.remove('hidden');
+      } else mb.classList.add('hidden');
+    }
+  } catch {}
+}
 
 async function performSearch() {
   const query = searchInput.value.trim();
-  
   if (!query) {
     resultsList.innerHTML = '';
     statusText.textContent = 'Type a name to start searching...';
     statusText.classList.remove('hidden');
     return;
   }
-
   if (!me) {
     statusText.textContent = 'Please sign in from the home page to search users.';
     statusText.classList.remove('hidden');
     return;
   }
-
   statusText.textContent = 'Searching...';
   statusText.classList.remove('hidden');
   resultsList.innerHTML = '';
 
   try {
-    const r = await fetch(`/api/users/list?me=${encodeURIComponent(me.email)}&q=${encodeURIComponent(query)}`);
+    const r = await fetch(`/api/users/list?q=${encodeURIComponent(query)}`);
     if (!r.ok) throw new Error('failed');
     const users = await r.json();
-    
     statusText.classList.add('hidden');
-
     if (!users.length) {
       statusText.textContent = 'No users found matching your search.';
       statusText.classList.remove('hidden');
       return;
     }
-
     users.forEach(u => {
-      const row = document.createElement('div'); 
+      const row = document.createElement('div');
       row.className = 'flex items-center gap-3 p-3 bg-gray-900 border border-gray-800 rounded-xl mb-2';
-      
+
       let actionHtml = '';
       if (u.status === 'friends') actionHtml = '<span class="text-xs text-[var(--color-primary)] font-bold px-2">✓ Friends</span>';
       else if (u.status === 'following') actionHtml = '<span class="text-xs text-gray-400 px-2">Following</span>';
-      else if (u.status === 'follower') actionHtml = `<button data-followback="${u.email}" class="text-xs bg-[var(--color-primary)] px-3 py-1.5 rounded-full font-bold">Follow Back</button>`;
-      else actionHtml = `<button data-follow="${u.email}" class="text-xs bg-[var(--color-primary)] px-4 py-1.5 rounded-full font-bold">+ Follow</button>`;
-      
+      else if (u.status === 'follower') actionHtml = `<button data-followback="${esc(u.email)}" class="text-xs bg-[var(--color-primary)] px-3 py-1.5 rounded-full font-bold">Follow Back</button>`;
+      else actionHtml = `<button data-follow="${esc(u.email)}" class="text-xs bg-[var(--color-primary)] px-4 py-1.5 rounded-full font-bold">+ Follow</button>`;
+
+      const profileUrl = `/profile/index.html?name=${encodeURIComponent(u.name || '')}&email=${encodeURIComponent(u.email)}&pic=${encodeURIComponent(u.picture || '')}`;
+
       row.innerHTML = `
-        <img src="${u.picture || 'https://ui-avatars.com/api/?name=' + encodeURIComponent(u.name || u.email)}" class="w-12 h-12 rounded-full border border-gray-700" onclick="window.location.href='/profile/index.html?name=${encodeURIComponent(u.name)}&email=${encodeURIComponent(u.email)}&pic=${encodeURIComponent(u.picture || '')}'">
-        <div class="flex-1 min-w-0" onclick="window.location.href='/profile/index.html?name=${encodeURIComponent(u.name)}&email=${encodeURIComponent(u.email)}&pic=${encodeURIComponent(u.picture || '')}'">
-          <p class="font-bold text-sm truncate text-white">${u.name || u.email}</p>
-          <p class="text-xs text-gray-400 truncate">${u.email}</p>
+        <img src="${esc(u.picture || 'https://ui-avatars.com/api/?name=' + encodeURIComponent(u.name || u.email))}" class="w-12 h-12 rounded-full border border-gray-700 cursor-pointer" data-profile="${esc(profileUrl)}">
+        <div class="flex-1 min-w-0 cursor-pointer" data-profile="${esc(profileUrl)}">
+          <p class="font-bold text-sm truncate text-white">${esc(u.name || u.email)}</p>
+          <p class="text-xs text-gray-400 truncate">${esc(u.email)}</p>
         </div>
         <div class="flex items-center gap-2">
           ${actionHtml}
-          <button data-msg="${u.email}" data-name="${(u.name || '').replace(/"/g,'&quot;')}" data-pic="${u.picture || ''}" class="text-xs bg-gray-800 border border-gray-700 px-3 py-1.5 rounded-full font-bold hover:border-[var(--color-primary)]">💬</button>
+          <button data-msg="${esc(u.email)}" data-name="${esc(u.name || '')}" data-pic="${esc(u.picture || '')}" class="text-xs bg-gray-800 border border-gray-700 px-3 py-1.5 rounded-full font-bold hover:border-[var(--color-primary)]">💬</button>
         </div>
       `;
       resultsList.appendChild(row);
     });
 
-    // Attach event listeners
-    resultsList.querySelectorAll('[data-follow]').forEach(b => b.onclick = async (e) => {
-      e.stopPropagation();
-      b.disabled = true; b.textContent = '...';
-      await fetch('/api/follow', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ me: me.email, target: b.dataset.follow }) });
-      performSearch();
+    resultsList.querySelectorAll('[data-profile]').forEach(el => {
+      el.addEventListener('click', () => { location.href = el.dataset.profile; });
     });
 
-    resultsList.querySelectorAll('[data-followback]').forEach(b => b.onclick = async (e) => {
-      e.stopPropagation();
-      b.disabled = true; b.textContent = '...';
-      await fetch('/api/follow', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ me: me.email, target: b.dataset.followback }) });
-      performSearch();
+    resultsList.querySelectorAll('[data-follow], [data-followback]').forEach(b => {
+      b.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const target = b.dataset.follow || b.dataset.followback;
+        b.disabled = true;
+        b.textContent = '...';
+        await fetch('/api/follow', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ target })
+        });
+        performSearch();
+      });
     });
 
-    resultsList.querySelectorAll('[data-msg]').forEach(b => b.onclick = (e) => {
-      e.stopPropagation();
-      // Send them to profile to use the message feature there, or you can implement a message modal here
-      window.location.href = `/profile/index.html?name=${encodeURIComponent(b.dataset.name)}&email=${encodeURIComponent(b.dataset.msg)}&pic=${encodeURIComponent(b.dataset.pic)}`;
+    resultsList.querySelectorAll('[data-msg]').forEach(b => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const params = new URLSearchParams();
+        params.set('with', b.dataset.msg);
+        if (b.dataset.name) params.set('name', b.dataset.name);
+        if (b.dataset.pic) params.set('pic', b.dataset.pic);
+        location.href = `/messages/index.html?${params.toString()}`;
+      });
     });
-
-  } catch (err) {
+  } catch {
     statusText.textContent = 'Could not perform search. Check internet.';
     statusText.classList.remove('hidden');
   }
@@ -156,8 +208,14 @@ async function performSearch() {
 
 searchInput.addEventListener('input', () => {
   clearTimeout(searchTimeout);
-  searchTimeout = setTimeout(performSearch, 400); // 400ms debounce
+  searchTimeout = setTimeout(performSearch, 400);
 });
+
+(async () => {
+  await loadSession();
+  await updateHeaderBadges();
+  setInterval(updateHeaderBadges, 20000);
+})();
 </script>
 </body>
 </html>
