@@ -20,19 +20,20 @@ body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
 
 <main class="max-w-5xl mx-auto">
 
-  <!-- Login Wall -->
   <div id="loginWall" class="bg-gray-900 border border-gray-800 rounded-xl p-8 text-center max-w-md mx-auto mt-20">
     <h2 class="text-xl font-bold mb-4">Admin Access Only</h2>
-    <p class="text-gray-400 mb-6 text-sm">Please sign in with your admin Google account.</p>
+    <p class="text-gray-400 mb-6 text-sm">Sign in with your admin Google account.</p>
     <div id="googleSignInBtn" class="flex justify-center mb-4"></div>
     <p id="authStatus" class="text-sm text-red-400 font-bold"></p>
   </div>
 
-  <!-- Reports Section -->
   <div id="reportsSection" class="hidden">
     <div class="mb-6 flex justify-between items-center">
       <h2 class="text-xl font-bold">Copyright Reports</h2>
-      <button onclick="loadAdminReports()" class="bg-gray-800 hover:bg-gray-700 px-4 py-2 rounded-lg text-sm font-bold transition">🔄 Refresh List</button>
+      <div class="flex gap-2">
+        <button id="refreshBtn" class="bg-gray-800 hover:bg-gray-700 px-4 py-2 rounded-lg text-sm font-bold transition">🔄 Refresh</button>
+        <button id="logoutBtn" class="bg-gray-800 hover:bg-gray-700 px-4 py-2 rounded-lg text-sm font-bold transition">Log out</button>
+      </div>
     </div>
     <div id="reportsList" class="space-y-4"></div>
   </div>
@@ -40,102 +41,145 @@ body { background:#000; color:#fff; font-family:'Inter',sans-serif; }
 </main>
 
 <script>
-const ADMIN_EMAIL = "saddmonsterr09@gmail.com"; // ⭐ Admin Email set
-const ADMIN_TOKEN_KEY = 'adminGoogleCredential';
+const $ = (id) => document.getElementById(id);
 
 async function initAdminLogin() {
   try {
     const r = await fetch('/api/auth/config');
     const cfg = await r.json();
-    if (!cfg.googleClientId) { document.getElementById('authStatus').textContent = "Google login not configured."; return; }
-
+    if (!cfg.googleClientId) {
+      $('authStatus').textContent = "Google login not configured.";
+      return;
+    }
     google.accounts.id.initialize({
       client_id: cfg.googleClientId,
       callback: async (res) => {
         const verifyRes = await fetch('/api/auth/google', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ credential: res.credential })
         });
-        const data = await verifyRes.json();
-
-        if (verifyRes.ok) {
-          if (data.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
-            localStorage.setItem(ADMIN_TOKEN_KEY, res.credential);
-            document.getElementById('loginWall').classList.add('hidden');
-            document.getElementById('reportsSection').classList.remove('hidden');
-            loadAdminReports();
-          } else {
-            document.getElementById('authStatus').textContent = "Access Denied. You are not the admin.";
-          }
-        } else {
-          document.getElementById('authStatus').textContent = "Verification failed.";
+        if (!verifyRes.ok) {
+          $('authStatus').textContent = "Verification failed.";
+          return;
         }
+        $('loginWall').classList.add('hidden');
+        $('reportsSection').classList.remove('hidden');
+        await loadAdminReports();
       }
     });
-
-    google.accounts.id.renderButton(document.getElementById('googleSignInBtn'), {
+    google.accounts.id.renderButton($('googleSignInBtn'), {
       theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill'
     });
   } catch {
-    document.getElementById('authStatus').textContent = "Error loading Google login.";
+    $('authStatus').textContent = "Error loading Google login.";
   }
 }
 
-function getAdminToken() {
-  return localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+function buildReportCard(r) {
+  const card = document.createElement('div');
+  card.className = 'bg-gray-900 border border-gray-800 rounded-xl p-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4';
+
+  const info = document.createElement('div');
+  info.className = 'flex-1';
+
+  const badge = document.createElement('span');
+  const isPending = r.status === 'pending';
+  badge.className = 'px-2 py-1 rounded text-xs font-bold ' +
+    (isPending ? 'bg-yellow-500/20 text-yellow-500' : 'bg-green-500/20 text-green-500');
+  badge.textContent = String(r.status || '').toUpperCase();
+
+  const date = document.createElement('span');
+  date.className = 'text-gray-500 text-xs ml-2';
+  date.textContent = new Date(r.created_at).toLocaleString();
+
+  const reason = document.createElement('p');
+  reason.className = 'text-lg font-bold text-red-400 mb-1';
+  reason.textContent = r.reason || '';
+
+  const reporter = document.createElement('p');
+  reporter.className = 'text-sm text-gray-300 mb-2';
+  reporter.textContent = 'Reported By: ' + (r.reporter_name || 'Anonymous') +
+    ' (' + (r.reporter_email || 'No email') + ')';
+
+  const link = document.createElement('a');
+  link.className = 'text-sm text-blue-400 underline hover:text-blue-300';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  if (typeof r.media_url === 'string' && r.media_url.startsWith('/media/')) {
+    link.href = r.media_url;
+    link.textContent = '🔗 View Reported Video';
+  } else {
+    link.href = '#';
+    link.textContent = '🔗 (invalid URL)';
+    link.addEventListener('click', (e) => e.preventDefault());
+  }
+
+  info.append(badge, date, reason, reporter, link);
+
+  const actions = document.createElement('div');
+  actions.className = 'flex gap-2 shrink-0 w-full md:w-auto';
+
+  if (isPending) {
+    const delBtn = document.createElement('button');
+    delBtn.className = 'flex-1 md:flex-none bg-red-600 hover:bg-red-700 px-4 py-2 rounded-lg text-sm font-bold transition';
+    delBtn.textContent = 'Delete Video';
+    delBtn.addEventListener('click', () => deleteReportedVideo(r.media_id, r.id));
+
+    const rejBtn = document.createElement('button');
+    rejBtn.className = 'flex-1 md:flex-none bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg text-sm font-bold transition';
+    rejBtn.textContent = 'Reject';
+    rejBtn.addEventListener('click', () => rejectReport(r.id));
+
+    actions.append(delBtn, rejBtn);
+  } else {
+    const done = document.createElement('p');
+    done.className = 'text-sm text-gray-500 italic';
+    done.textContent = 'Action already taken.';
+    actions.append(done);
+  }
+
+  card.append(info, actions);
+  return card;
 }
 
 async function loadAdminReports() {
-  const list = document.getElementById('reportsList');
-  list.innerHTML = '<p class="text-gray-500 text-center py-10">Loading reports...</p>';
+  const list = $('reportsList');
+  list.innerHTML = '';
+  const loading = document.createElement('p');
+  loading.className = 'text-gray-500 text-center py-10';
+  loading.textContent = 'Loading reports...';
+  list.appendChild(loading);
 
   try {
-    const res = await fetch('/api/admin/reports', {
-      headers: { 'Authorization': `Bearer ${getAdminToken()}` }
-    });
-
+    const res = await fetch('/api/admin/reports');
     if (res.status === 401) {
-      localStorage.removeItem(ADMIN_TOKEN_KEY);
-      location.reload();
+      $('reportsSection').classList.add('hidden');
+      $('loginWall').classList.remove('hidden');
+      $('authStatus').textContent = 'Access denied. Not admin.';
       return;
     }
-
     const reports = await res.json();
+    list.innerHTML = '';
 
     if (!reports.length) {
-      list.innerHTML = '<div class="bg-gray-900 border border-gray-800 rounded-xl p-8 text-center"><p class="text-gray-400">Mubarak ho! Koi report pending nahi hai.</p></div>';
+      const empty = document.createElement('div');
+      empty.className = 'bg-gray-900 border border-gray-800 rounded-xl p-8 text-center';
+      const msg = document.createElement('p');
+      msg.className = 'text-gray-400';
+      msg.textContent = 'No pending reports.';
+      empty.appendChild(msg);
+      list.appendChild(empty);
       return;
     }
 
+    reports.forEach(r => list.appendChild(buildReportCard(r)));
+  } catch {
     list.innerHTML = '';
-    reports.forEach(r => {
-      const date = new Date(r.created_at).toLocaleString();
-      const isPending = r.status === 'pending';
-      
-      const card = document.createElement('div');
-      card.className = 'bg-gray-900 border border-gray-800 rounded-xl p-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4';
-      
-      card.innerHTML = `
-        <div class="flex-1">
-          <div class="flex items-center gap-2 mb-2">
-            <span class="px-2 py-1 rounded text-xs font-bold ${isPending ? 'bg-yellow-500/20 text-yellow-500' : 'bg-green-500/20 text-green-500'}">${r.status.toUpperCase()}</span>
-            <span class="text-gray-500 text-xs">${date}</span>
-          </div>
-          <p class="text-lg font-bold text-red-400 mb-1">${r.reason}</p>
-          <p class="text-sm text-gray-300 mb-2">Reported By: <span class="font-semibold text-white">${r.reporter_name}</span> (${r.reporter_email || 'No email'})</p>
-          <a href="${r.media_url}" target="_blank" class="text-sm text-blue-400 underline hover:text-blue-300">🔗 View Reported Video</a>
-        </div>
-        <div class="flex gap-2 shrink-0 w-full md:w-auto">
-          ${isPending ? `
-            <button onclick="deleteReportedVideo('${r.media_id}', '${r.id}')" class="flex-1 md:flex-none bg-red-600 hover:bg-red-700 px-4 py-2 rounded-lg text-sm font-bold transition">Delete Video</button>
-            <button onclick="rejectReport('${r.id}')" class="flex-1 md:flex-none bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg text-sm font-bold transition">Reject</button>
-          ` : `<p class="text-sm text-gray-500 italic">Action already taken.</p>`}
-        </div>
-      `;
-      list.appendChild(card);
-    });
-  } catch (err) {
-    list.innerHTML = '<p class="text-red-500 text-center py-10">Error loading reports.</p>';
+    const err = document.createElement('p');
+    err.className = 'text-red-500 text-center py-10';
+    err.textContent = 'Error loading reports.';
+    list.appendChild(err);
   }
 }
 
@@ -143,11 +187,8 @@ async function deleteReportedVideo(mediaId, reportId) {
   if (!confirm('⚠️ Delete this video permanently from R2?')) return;
   try {
     const res = await fetch('/api/admin/delete-video', {
-      method: 'POST', 
-      headers: { 
-        'content-type': 'application/json',
-        'Authorization': `Bearer ${getAdminToken()}` 
-      },
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mediaId, reportId })
     });
     if (res.ok) { alert('✅ Video Deleted.'); loadAdminReports(); }
@@ -159,26 +200,51 @@ async function rejectReport(reportId) {
   if (!confirm('Reject this report? Video will stay.')) return;
   try {
     const res = await fetch('/api/admin/reject-report', {
-      method: 'POST', 
-      headers: { 
-        'content-type': 'application/json',
-        'Authorization': `Bearer ${getAdminToken()}`
-      },
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ reportId })
     });
     if (res.ok) { alert('✅ Report Rejected.'); loadAdminReports(); }
   } catch { alert('Network error.'); }
 }
 
-// Check if already logged in (token exists)
-if (getAdminToken()) {
-  // Token exist karta hai toh seedha reports load karo, agar expire hua toh 401 aayega aur reload hoga
-  document.getElementById('loginWall').classList.add('hidden');
-  document.getElementById('reportsSection').classList.remove('hidden');
-  loadAdminReports();
-} else {
-  initAdminLogin();
+async function logout() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  location.reload();
 }
+
+async function checkExistingSession() {
+  try {
+    const res = await fetch('/api/admin/reports');
+    if (res.ok) {
+      $('loginWall').classList.add('hidden');
+      $('reportsSection').classList.remove('hidden');
+      const reports = await res.json();
+      const list = $('reportsList');
+      list.innerHTML = '';
+      if (!reports.length) {
+        const empty = document.createElement('div');
+        empty.className = 'bg-gray-900 border border-gray-800 rounded-xl p-8 text-center';
+        const msg = document.createElement('p');
+        msg.className = 'text-gray-400';
+        msg.textContent = 'No pending reports.';
+        empty.appendChild(msg);
+        list.appendChild(empty);
+        return;
+      }
+      reports.forEach(r => list.appendChild(buildReportCard(r)));
+    } else {
+      initAdminLogin();
+    }
+  } catch {
+    initAdminLogin();
+  }
+}
+
+$('refreshBtn').addEventListener('click', loadAdminReports);
+$('logoutBtn').addEventListener('click', logout);
+
+checkExistingSession();
 </script>
 </body>
 </html>
