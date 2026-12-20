@@ -2,7 +2,7 @@ name = "mansoor-99"
 main = "cloudflare-worker.js"
 compatibility_date = "2025-01-01"
 workers_dev = true
- 
+
 [assets]
 directory = "."
 binding = "ASSETS"
@@ -11,7 +11,6 @@ binding = "ASSETS"
 binding = "VIDEOS"
 bucket_name = "personal"
 
-# YEH NAYA HISSA ADD KAREIN (D1 Database ke liye)
 [[d1_databases]]
 binding = "DB"
 database_name = "reels_book"
