@@ -1,4 +1,4 @@
-// cloudflare-worker.js — secure version (session auth, CSP, input validation)
+// cloudflare-worker.js — secure version + messages sharing, reactions, delete media, avatar upload
 
 import {
   createSession, verifySession,
@@ -7,12 +7,20 @@ import {
 } from './lib/session.js';
 
 const MAX_FILE_SIZE = 90 * 1024 * 1024;
+const MAX_AVATAR_SIZE = 10 * 1024 * 1024;
+
 const ALLOWED_TYPES = new Set([
   "image/jpeg","image/png","image/webp","image/gif","image/avif",
   "video/mp4","video/quicktime","video/webm","video/ogg","video/x-matroska"
 ]);
 
-const mediaCache = {};           // cacheKey → { data, ts }
+const ALLOWED_AVATAR_TYPES = new Set([
+  "image/jpeg","image/png","image/webp","image/gif","image/avif"
+]);
+
+const ALLOWED_REACTIONS = new Set(['❤️','🔥','😂','👍','😮','👏','💯']);
+
+const mediaCache = {};
 const MEDIA_CACHE_MS = 30 * 1000;
 
 const SCHEMA = [
@@ -20,7 +28,20 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS media_views (media_id TEXT NOT NULL, visitor_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (media_id, visitor_id))`,
   `CREATE TABLE IF NOT EXISTS watch_events (id TEXT PRIMARY KEY, media_id TEXT NOT NULL, visitor_id TEXT NOT NULL, seconds REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_email TEXT NOT NULL, following_email TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (follower_email, following_email))`,
-  `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, from_email TEXT NOT NULL, to_email TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, read_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    from_email TEXT NOT NULL,
+    to_email TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    media_id TEXT,
+    media_type TEXT,
+    media_title TEXT,
+    media_creator TEXT,
+    media_creator_email TEXT,
+    reactions TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS user_interests (visitor_id TEXT NOT NULL, tag TEXT NOT NULL, weight REAL NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (visitor_id, tag))`,
   `CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, name TEXT, picture TEXT, bio TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, media_id TEXT NOT NULL, author_email TEXT, author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
@@ -30,13 +51,25 @@ const SCHEMA = [
 ];
 
 let schemaReady = false;
+
 async function ensureSchema(env) {
   if (schemaReady) return;
   for (const sql of SCHEMA) {
     try { await env.DB.prepare(sql).run(); } catch (e) { console.error("Schema:", e.message); }
   }
-  try { await env.DB.prepare("ALTER TABLE users ADD COLUMN bio TEXT").run(); } catch (e) {}
-  try { await env.DB.prepare("ALTER TABLE likes ADD COLUMN user_email TEXT").run(); } catch (e) {}
+  const alters = [
+    "ALTER TABLE users ADD COLUMN bio TEXT",
+    "ALTER TABLE likes ADD COLUMN user_email TEXT",
+    "ALTER TABLE messages ADD COLUMN media_id TEXT",
+    "ALTER TABLE messages ADD COLUMN media_type TEXT",
+    "ALTER TABLE messages ADD COLUMN media_title TEXT",
+    "ALTER TABLE messages ADD COLUMN media_creator TEXT",
+    "ALTER TABLE messages ADD COLUMN media_creator_email TEXT",
+    "ALTER TABLE messages ADD COLUMN reactions TEXT DEFAULT '{}'"
+  ];
+  for (const sql of alters) {
+    try { await env.DB.prepare(sql).run(); } catch (e) {}
+  }
   schemaReady = true;
 }
 
@@ -76,6 +109,10 @@ function extensionFor(type, name) {
 
 function mediaUrl(key) { return `/media/${encodeURIComponent(key)}`; }
 
+function isValidMediaKey(key) {
+  return /^(videos|photos)\/[A-Za-z0-9._-]+$/.test(String(key || ""));
+}
+
 async function verifyGoogleToken(token, googleClientId) {
   if (!token || !googleClientId) return null;
   try {
@@ -113,7 +150,7 @@ async function listMedia(env, prefix) {
         type: m.kind || (prefix === "photos" ? "photo" : "video"),
         title: m.title || object.key.split("/").pop(),
         creator: m.creator || "Anonymous creator",
-        creatorEmail: m.creatorEmail || m.creatoremail || "",
+        creatorEmail: (m.creatorEmail || m.creatoremail || "").toLowerCase(),
         creatorPic: m.creatorPic || m.creatorpic || "",
         uploadedAt: m.uploadedAt || m.uploadedat || object.uploaded.toISOString(),
         url: mediaUrl(object.key)
@@ -195,6 +232,13 @@ async function requireAdmin(request, env) {
   return session;
 }
 
+function parseReactions(raw) {
+  try {
+    const obj = JSON.parse(raw || '{}');
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch { return {}; }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -259,7 +303,14 @@ export default {
     // ── Public read ──────────────────────────────────────────
 
     if (path === "/api/users/find" && method === "GET") {
+      const email = (url.searchParams.get("email") || "").trim().toLowerCase();
       const name = String(url.searchParams.get("name") || "").trim();
+      if (email) {
+        const u = await env.DB.prepare(
+          "SELECT email, name, picture, bio FROM users WHERE LOWER(email) = ? LIMIT 1"
+        ).bind(email).first();
+        return json(u || null);
+      }
       if (!name) return json(null);
       const u = await env.DB.prepare(
         "SELECT email, name, picture, bio FROM users WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1"
@@ -320,7 +371,7 @@ export default {
       let key;
       try { key = decodeURIComponent(path.slice("/media/".length)); }
       catch { return new Response("Not found", { status: 404 }); }
-      if (!key.startsWith("videos/") && !key.startsWith("photos/")) {
+      if (!key.startsWith("videos/") && !key.startsWith("photos/") && !key.startsWith("avatars/")) {
         return new Response("Not found", { status: 404 });
       }
       const object = await env.VIDEOS.get(key);
@@ -350,6 +401,61 @@ export default {
       } catch { return json({ error: "failed" }, 500); }
     }
 
+    if (path === "/api/user/avatar" && method === "POST") {
+      const session = await requireAuth(request, env);
+      if (!session) return json({ error: "Unauthorized" }, 401);
+      try {
+        const form = await request.formData();
+        const file = form.get("avatar") || form.get("file");
+        if (!(file instanceof File)) return json({ error: "Choose an image" }, 400);
+        if (!ALLOWED_AVATAR_TYPES.has(file.type)) return json({ error: "Image format not supported" }, 415);
+        if (file.size > MAX_AVATAR_SIZE) return json({ error: "Image too large (max 10MB)" }, 413);
+        const ext = extensionFor(file.type, file.name);
+        const key = `avatars/${Date.now()}-${crypto.randomUUID()}.${ext}`;
+        await env.VIDEOS.put(key, file.stream(), {
+          httpMetadata: { contentType: file.type }
+        });
+        const newPic = mediaUrl(key);
+        const oldRow = await env.DB.prepare("SELECT picture FROM users WHERE email = ?").bind(session.email).first();
+        await env.DB.prepare(
+          "UPDATE users SET picture = ?, updated_at = CURRENT_TIMESTAMP WHERE email = ?"
+        ).bind(newPic, session.email).run();
+        if (oldRow?.picture && oldRow.picture.startsWith("/media/avatars/")) {
+          try {
+            const oldKey = decodeURIComponent(oldRow.picture.slice("/media/".length));
+            if (oldKey.startsWith("avatars/")) await env.VIDEOS.delete(oldKey);
+          } catch {}
+        }
+        invalidateMediaCache();
+        return json({ ok: true, picture: newPic });
+      } catch { return json({ error: "Avatar upload failed" }, 500); }
+    }
+
+    if (path === "/api/media/delete" && method === "POST") {
+      const session = await requireAuth(request, env);
+      if (!session) return json({ error: "Unauthorized" }, 401);
+      try {
+        const { key } = await request.json();
+        if (!isValidMediaKey(key)) return json({ error: "Invalid media key" }, 400);
+        const obj = await env.VIDEOS.head(key);
+        if (!obj) return json({ error: "Media not found" }, 404);
+        const meta = obj.customMetadata || {};
+        const creatorEmail = (meta.creatoremail || meta.creatorEmail || "").toLowerCase();
+        if (!creatorEmail || creatorEmail !== session.email) {
+          return json({ error: "You can only delete your own uploads" }, 403);
+        }
+        await env.VIDEOS.delete(key);
+        await env.DB.prepare("DELETE FROM likes WHERE media_id = ?").bind(key).run();
+        await env.DB.prepare("DELETE FROM media_views WHERE media_id = ?").bind(key).run();
+        await env.DB.prepare("DELETE FROM comments WHERE media_id = ?").bind(key).run();
+        await env.DB.prepare("DELETE FROM watch_events WHERE media_id = ?").bind(key).run();
+        await env.DB.prepare("DELETE FROM notifications WHERE media_id = ?").bind(key).run();
+        await env.DB.prepare("DELETE FROM copyright_reports WHERE media_id = ?").bind(key).run();
+        invalidateMediaCache();
+        return json({ ok: true });
+      } catch { return json({ error: "Delete failed" }, 500); }
+    }
+
     if (path === "/api/user/delete" && method === "POST") {
       const session = await requireAuth(request, env);
       if (!session) return json({ error: "Unauthorized" }, 401);
@@ -368,6 +474,7 @@ export default {
             await env.DB.prepare("DELETE FROM comments WHERE media_id = ?").bind(media.key).run();
             await env.DB.prepare("DELETE FROM watch_events WHERE media_id = ?").bind(media.key).run();
             await env.DB.prepare("DELETE FROM notifications WHERE media_id = ?").bind(media.key).run();
+            await env.DB.prepare("DELETE FROM copyright_reports WHERE media_id = ?").bind(media.key).run();
           } catch {}
         }
         await env.DB.prepare("DELETE FROM likes WHERE user_email = ?").bind(e).run();
@@ -381,9 +488,7 @@ export default {
         await env.DB.prepare("DELETE FROM users WHERE email = ?").bind(e).run();
         invalidateMediaCache();
         return jsonWithCookie({ ok: true }, clearSessionCookie(), 200);
-      } catch {
-        return json({ error: "Failed to delete account" }, 500);
-      }
+      } catch { return json({ error: "Failed to delete account" }, 500); }
     }
 
     if (path === "/api/users/list" && method === "GET") {
@@ -485,15 +590,19 @@ export default {
       const uMap = Object.fromEntries((users.results || []).map(u => [u.email, u]));
       const out = await Promise.all(emails.map(async (email) => {
         const last = await env.DB.prepare(
-          `SELECT body, created_at FROM messages
+          `SELECT body, media_id, media_type, created_at FROM messages
            WHERE (from_email = ? AND to_email = ?) OR (from_email = ? AND to_email = ?)
            ORDER BY created_at DESC LIMIT 1`
         ).bind(me, email, email, me).first();
+        let lastMessage = last?.body || "";
+        if (!lastMessage && last?.media_id) {
+          lastMessage = last.media_type === 'photo' ? '🖼️ Shared a photo' : '🎬 Shared a reel';
+        }
         return {
           email,
           name: uMap[email]?.name || email,
           picture: uMap[email]?.picture || "",
-          lastMessage: last?.body || "",
+          lastMessage,
           lastAt: last?.created_at || null
         };
       }));
@@ -518,19 +627,30 @@ export default {
     if (path === "/api/notifications" && method === "GET") {
       const session = await requireAuth(request, env);
       if (!session) return json([]);
-      const rows = await env.DB.prepare(
-        "SELECT * FROM notifications WHERE user_email = ? AND is_read = 0 ORDER BY created_at DESC LIMIT 50"
-      ).bind(session.email).all();
+      const unreadOnly = url.searchParams.get("unread") === "1";
+      const sql = unreadOnly
+        ? "SELECT * FROM notifications WHERE user_email = ? AND is_read = 0 ORDER BY created_at DESC LIMIT 100"
+        : "SELECT * FROM notifications WHERE user_email = ? ORDER BY created_at DESC LIMIT 100";
+      const rows = await env.DB.prepare(sql).bind(session.email).all();
       return json(rows.results || []);
     }
 
     if (path === "/api/notifications/read" && method === "POST") {
       const session = await requireAuth(request, env);
       if (!session) return json({ error: "Unauthorized" }, 401);
-      await env.DB.prepare(
-        "UPDATE notifications SET is_read = 1 WHERE user_email = ?"
-      ).bind(session.email).run();
-      return json({ ok: true });
+      try {
+        const body = await request.json().catch(() => ({}));
+        if (body.id) {
+          await env.DB.prepare(
+            "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_email = ?"
+          ).bind(body.id, session.email).run();
+        } else {
+          await env.DB.prepare(
+            "UPDATE notifications SET is_read = 1 WHERE user_email = ?"
+          ).bind(session.email).run();
+        }
+        return json({ ok: true });
+      } catch { return json({ error: "failed" }, 500); }
     }
 
     if (path === "/api/likes" && method === "POST") {
@@ -623,9 +743,7 @@ export default {
         const mediaUrl = String(body.mediaUrl || "").slice(0, 500);
         const reason = String(body.reason || "").trim().slice(0, 1000);
         if (!mediaId || !reason) return json({ error: "Missing data" }, 400);
-        if (!/^(videos|photos)\/[A-Za-z0-9._-]+$/.test(mediaId)) {
-          return json({ error: "Invalid mediaId" }, 400);
-        }
+        if (!isValidMediaKey(mediaId)) return json({ error: "Invalid mediaId" }, 400);
         if (mediaUrl && !mediaUrl.startsWith("/media/")) {
           return json({ error: "Invalid mediaUrl" }, 400);
         }
@@ -686,7 +804,9 @@ export default {
       const withEmail = (url.searchParams.get("with") || "").toLowerCase();
       if (!withEmail) return json([]);
       const rows = await env.DB.prepare(
-        `SELECT id, from_email as sender, to_email as recipient, body, created_at
+        `SELECT id, from_email as sender, to_email as recipient, body,
+                media_id, media_type, media_title, media_creator, media_creator_email,
+                reactions, created_at, read_at
          FROM messages
          WHERE (from_email = ? AND to_email = ?) OR (from_email = ? AND to_email = ?)
          ORDER BY created_at ASC LIMIT 500`
@@ -694,22 +814,80 @@ export default {
       await env.DB.prepare(
         "UPDATE messages SET read_at = CURRENT_TIMESTAMP WHERE from_email = ? AND to_email = ? AND read_at IS NULL"
       ).bind(withEmail, me).run();
-      return json(rows.results || []);
+      const out = (rows.results || []).map(r => ({
+        ...r,
+        reactions: parseReactions(r.reactions),
+        media_url: r.media_id ? mediaUrl(r.media_id) : null
+      }));
+      return json(out);
     }
 
     if (path === "/api/messages" && method === "POST") {
       const session = await requireAuth(request, env);
       if (!session) return json({ error: "Unauthorized" }, 401);
-      const b = await request.json();
-      const from = session.email;
-      const to = (b.to || "").toLowerCase();
-      const body = String(b.body || "").trim().slice(0, 2000);
-      if (!to || !body) return json({ error: "missing" }, 400);
-      if (from === to) return json({ error: "Cannot message yourself" }, 400);
-      await env.DB.prepare(
-        "INSERT INTO messages (id, from_email, to_email, body) VALUES (?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), from, to, body).run();
-      return json({ ok: true });
+      try {
+        const b = await request.json();
+        const from = session.email;
+        const to = (b.to || "").toLowerCase();
+        const cleanBody = String(b.body || "").trim().slice(0, 2000);
+        const mediaId = b.mediaId ? String(b.mediaId) : null;
+        if (!to) return json({ error: "missing recipient" }, 400);
+        if (from === to) return json({ error: "Cannot message yourself" }, 400);
+
+        let mediaType = null, mediaTitle = null, mediaCreator = null, mediaCreatorEmail = null;
+        if (mediaId) {
+          if (!isValidMediaKey(mediaId)) return json({ error: "Invalid mediaId" }, 400);
+          const obj = await env.VIDEOS.head(mediaId);
+          if (!obj) return json({ error: "Shared media not found" }, 404);
+          const m = obj.customMetadata || {};
+          mediaType = m.kind || (mediaId.startsWith("photos/") ? "photo" : "video");
+          mediaTitle = safeText(m.title, mediaId.split("/").pop(), 120);
+          mediaCreator = safeText(m.creator, "Anonymous", 80);
+          mediaCreatorEmail = (m.creatoremail || m.creatorEmail || "").toLowerCase();
+        }
+        if (!cleanBody && !mediaId) return json({ error: "Message or media required" }, 400);
+
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO messages (id, from_email, to_email, body, media_id, media_type, media_title, media_creator, media_creator_email, reactions)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`
+        ).bind(id, from, to, cleanBody, mediaId, mediaType, mediaTitle, mediaCreator, mediaCreatorEmail).run();
+        return json({ ok: true, id });
+      } catch { return json({ error: "failed" }, 500); }
+    }
+
+    if (path === "/api/messages/delete" && method === "POST") {
+      const session = await requireAuth(request, env);
+      if (!session) return json({ error: "Unauthorized" }, 401);
+      try {
+        const { id } = await request.json();
+        if (!id) return json({ error: "Missing message id" }, 400);
+        const res = await env.DB.prepare(
+          "DELETE FROM messages WHERE id = ? AND from_email = ?"
+        ).bind(id, session.email).run();
+        return json({ ok: true, deleted: (res.meta?.changes || 0) > 0 });
+      } catch { return json({ error: "failed" }, 500); }
+    }
+
+    if (path === "/api/messages/react" && method === "POST") {
+      const session = await requireAuth(request, env);
+      if (!session) return json({ error: "Unauthorized" }, 401);
+      try {
+        const { id, emoji } = await request.json();
+        if (!id || !ALLOWED_REACTIONS.has(emoji)) return json({ error: "Invalid request" }, 400);
+        const row = await env.DB.prepare("SELECT reactions FROM messages WHERE id = ?").bind(id).first();
+        if (!row) return json({ error: "Message not found" }, 404);
+        const reactions = parseReactions(row.reactions);
+        const list = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+        const idx = list.indexOf(session.email);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(session.email);
+        if (list.length) reactions[emoji] = list;
+        else delete reactions[emoji];
+        await env.DB.prepare("UPDATE messages SET reactions = ? WHERE id = ?")
+          .bind(JSON.stringify(reactions), id).run();
+        return json({ ok: true, reactions });
+      } catch { return json({ error: "failed" }, 500); }
     }
 
     if (path === "/api/conversations" && method === "GET") {
@@ -736,15 +914,19 @@ export default {
       const uMap = Object.fromEntries((users.results || []).map(u => [u.email, u]));
       const out = await Promise.all((rows.results || []).map(async (r) => {
         const last = await env.DB.prepare(
-          `SELECT body, created_at, from_email FROM messages
+          `SELECT body, media_id, media_type, created_at, from_email FROM messages
            WHERE (from_email = ? AND to_email = ?) OR (from_email = ? AND to_email = ?)
            ORDER BY created_at DESC LIMIT 1`
         ).bind(me, r.peer_email, r.peer_email, me).first();
+        let lastMessage = last?.body || "";
+        if (!lastMessage && last?.media_id) {
+          lastMessage = last.media_type === 'photo' ? '🖼️ Shared a photo' : '🎬 Shared a reel';
+        }
         return {
           email: r.peer_email,
           name: uMap[r.peer_email]?.name || r.peer_email,
           picture: uMap[r.peer_email]?.picture || "",
-          lastMessage: last?.body || "",
+          lastMessage,
           lastAt: last?.created_at || r.last_at,
           lastFromMe: last?.from_email === me,
           unread: r.unread || 0
