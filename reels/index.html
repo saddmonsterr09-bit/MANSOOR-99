@@ -24,6 +24,7 @@ body { background:#000; color:#fff; }
 .view-count { position:absolute; top:72px; left:20px; z-index:20; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:12px; font-size:12px; }
 .modal-overlay { position:fixed; inset:0; z-index:100; background:rgba(0,0,0,.85); display:flex; align-items:flex-end; justify-content:center; }
 .modal-content { background:#18181b; width:100%; max-width:500px; max-height:80vh; border-radius:16px 16px 0 0; display:flex; flex-direction:column; }
+.icon-badge { position:absolute; top:-4px; right:-6px; background:#ef4444; color:#fff; font-size:10px; font-weight:bold; min-width:16px; height:16px; display:flex; align-items:center; justify-content:center; border-radius:8px; padding:0 4px; }
 </style>
 </head>
 <body>
@@ -32,6 +33,16 @@ body { background:#000; color:#fff; }
     <span class="text-2xl font-black">←</span>
     <span class="text-sm font-black tracking-[.12em]">REELS</span>
   </a>
+  <div class="flex items-center gap-4 pointer-events-auto">
+    <a href="/notifications/index.html" class="relative text-white">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+      <span id="headerNotifBadge" class="icon-badge hidden">0</span>
+    </a>
+    <a href="/messages/index.html" class="relative text-white">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+      <span id="headerMsgBadge" class="icon-badge hidden">0</span>
+    </a>
+  </div>
 </header>
 
 <main class="h-[100svh] w-full max-w-md mx-auto bg-black relative">
@@ -39,11 +50,12 @@ body { background:#000; color:#fff; }
   <p id="reelsStatus" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-sm text-gray-400 p-4"></p>
 </main>
 
+<!-- Comment modal -->
 <div id="commentModal" class="modal-overlay hidden">
   <div class="modal-content">
     <div class="flex justify-between items-center px-4 py-3 border-b border-gray-800">
       <h3 class="text-lg font-bold">Comments</h3>
-      <button onclick="closeComments()" class="text-2xl text-gray-400 px-2">×</button>
+      <button id="closeCommentsBtn" class="text-2xl text-gray-400 px-2">×</button>
     </div>
     <div id="modalCommentsList" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm"></div>
     <form id="commentForm" class="border-t border-gray-800 p-3 flex gap-2">
@@ -53,50 +65,141 @@ body { background:#000; color:#fff; }
   </div>
 </div>
 
+<!-- Share modal -->
+<div id="shareModal" class="modal-overlay hidden">
+  <div class="modal-content">
+    <div class="flex justify-between items-center px-4 py-3 border-b border-gray-800">
+      <h3 class="text-lg font-bold">Share Reel</h3>
+      <button id="closeShareBtn" class="text-2xl text-gray-400 px-2">×</button>
+    </div>
+    <div class="p-4 space-y-3 overflow-y-auto">
+      <p id="shareMediaLabel" class="text-xs text-gray-400 truncate"></p>
+      <input id="shareUserSearch" class="w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm" placeholder="Search people..." autocomplete="off">
+      <input id="shareCaption" class="w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm" placeholder="Add a message (optional)..." autocomplete="off">
+      <div id="shareRecipientsList" class="space-y-2 max-h-64 overflow-y-auto"></div>
+      <p id="shareStatus" class="text-xs text-center text-gray-400"></p>
+    </div>
+  </div>
+</div>
+
 <script>
-const reelsFeed = document.getElementById('reelsFeed');
-const reelsStatus = document.getElementById('reelsStatus');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const reelsFeed = $('reelsFeed');
+const reelsStatus = $('reelsStatus');
 const urlParams = new URLSearchParams(location.search);
 const focusKey = urlParams.get('focus');
-let currentCommentMediaId = null;
-const googleUser = JSON.parse(localStorage.getItem('currentReelsUser') || 'null');
-const visitorId = (() => { let v = localStorage.getItem('ReelsbookVisitorId'); if (!v) { v = crypto.randomUUID(); localStorage.setItem('ReelsbookVisitorId', v); } return v; })();
 
-async function openComments(mediaId) { currentCommentMediaId = mediaId; document.getElementById('commentModal').classList.remove('hidden'); loadComments(); }
-function closeComments() { document.getElementById('commentModal').classList.add('hidden'); currentCommentMediaId = null; }
+let me = null;
+let currentCommentMediaId = null;
+let currentShareMedia = null;
+let shareRecipients = [];
+let allLoadedItems = [];
+
+const visitorId = (() => {
+  let v = localStorage.getItem('ReelsbookVisitorId');
+  if (!v) { v = crypto.randomUUID(); localStorage.setItem('ReelsbookVisitorId', v); }
+  return v;
+})();
+
+async function loadSession() {
+  try {
+    const r = await fetch('/api/auth/session');
+    const d = await r.json();
+    me = (d && d.email) ? d : null;
+    if (me) localStorage.setItem('currentReelsUser', JSON.stringify(me));
+  } catch { me = null; }
+}
+
+async function updateHeaderBadges() {
+  if (!me) return;
+  try {
+    const [nr, cr] = await Promise.all([
+      fetch('/api/notifications?unread=1'),
+      fetch('/api/conversations')
+    ]);
+    if (nr.ok) {
+      const notifs = await nr.json();
+      const nb = $('headerNotifBadge');
+      if (notifs.length) {
+        nb.textContent = notifs.length > 9 ? '9+' : notifs.length;
+        nb.classList.remove('hidden');
+      } else nb.classList.add('hidden');
+    }
+    if (cr.ok) {
+      const convs = await cr.json();
+      const unread = convs.reduce((s, c) => s + (c.unread || 0), 0);
+      const mb = $('headerMsgBadge');
+      if (unread) {
+        mb.textContent = unread > 9 ? '9+' : unread;
+        mb.classList.remove('hidden');
+      } else mb.classList.add('hidden');
+    }
+  } catch {}
+}
+
+async function openComments(mediaId) {
+  currentCommentMediaId = mediaId;
+  $('commentModal').classList.remove('hidden');
+  await loadComments();
+}
+function closeComments() {
+  $('commentModal').classList.add('hidden');
+  currentCommentMediaId = null;
+}
+$('closeCommentsBtn').onclick = closeComments;
+
 async function loadComments() {
   if (!currentCommentMediaId) return;
-  const list = document.getElementById('modalCommentsList');
+  const list = $('modalCommentsList');
   list.innerHTML = '<p class="text-gray-500 text-center py-4">Loading...</p>';
   try {
     const r = await fetch(`/api/comments?mediaId=${encodeURIComponent(currentCommentMediaId)}`);
     const comments = await r.json();
     list.innerHTML = '';
-    if (!comments.length) { list.innerHTML = '<p class="text-gray-500 text-center py-4">No comments yet. Be the first!</p>'; return; }
+    if (!comments.length) {
+      const p = document.createElement('p');
+      p.className = 'text-gray-500 text-center py-4';
+      p.textContent = 'No comments yet. Be the first!';
+      list.appendChild(p);
+      return;
+    }
     comments.forEach(c => {
       const div = document.createElement('div');
       div.className = 'flex gap-2';
-      div.innerHTML = `<p class="font-bold text-[var(--color-primary)]">${c.author_name}</p><p class="text-white">${c.body}</p>`;
+      const author = document.createElement('p');
+      author.className = 'font-bold text-[var(--color-primary)] shrink-0';
+      author.textContent = c.author_name || 'User';
+      const body = document.createElement('p');
+      body.className = 'text-white break-words';
+      body.textContent = c.body || '';
+      div.append(author, body);
       list.appendChild(div);
     });
     list.scrollTop = list.scrollHeight;
-  } catch { list.innerHTML = '<p class="text-red-400 text-center py-4">Failed to load comments.</p>'; }
+  } catch {
+    list.innerHTML = '<p class="text-red-400 text-center py-4">Failed to load comments.</p>';
+  }
 }
-document.getElementById('commentForm').onsubmit = async (e) => {
+
+$('commentForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!currentCommentMediaId) return;
-  const input = document.getElementById('commentInput');
+  const input = $('commentInput');
   const body = input.value.trim();
   if (!body) return;
-  if (!googleUser) { alert('Please sign in to comment.'); return; }
+  if (!me) { alert('Please sign in to comment.'); return; }
   input.value = '';
   try {
-    await fetch('/api/comments', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mediaId: currentCommentMediaId, authorName: googleUser.name, authorEmail: googleUser.email, body })
+    const r = await fetch('/api/comments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mediaId: currentCommentMediaId, body })
     });
+    if (r.status === 401) { alert('Session expired.'); return; }
     loadComments();
-  } catch (err) { alert('Failed to post comment.'); }
+  } catch {}
 };
 
 function updateLikeButton(button, result) {
@@ -105,9 +208,14 @@ function updateLikeButton(button, result) {
   button.querySelector('.like-icon').style.color = result.liked ? '#ec4899' : 'inherit';
   button.setAttribute('aria-pressed', String(result.liked));
 }
+
 async function loadLikeState(mediaId, button) {
-  try { const r = await fetch(`/api/likes?mediaId=${encodeURIComponent(mediaId)}&visitorId=${visitorId}`); if (r.ok) updateLikeButton(button, await r.json()); } catch {}
+  try {
+    const r = await fetch(`/api/likes?mediaId=${encodeURIComponent(mediaId)}&visitorId=${encodeURIComponent(visitorId)}`);
+    if (r.ok) updateLikeButton(button, await r.json());
+  } catch {}
 }
+
 function makeLikeButton(mediaId) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -116,9 +224,18 @@ function makeLikeButton(mediaId) {
   b.setAttribute('aria-pressed', 'false');
   b.innerHTML = '<span class="like-icon text-xl">♡</span><span class="like-count">0</span>';
   b.addEventListener('click', async (e) => {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault();
+    e.stopPropagation();
     b.disabled = true;
-    try { const r = await fetch('/api/likes', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ mediaId, visitorId }) }); const result = await r.json(); if (r.ok) updateLikeButton(b, result); } catch {}
+    try {
+      const r = await fetch('/api/likes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mediaId, visitorId })
+      });
+      const result = await r.json();
+      if (r.ok) updateLikeButton(b, result);
+    } catch {}
     finally { b.disabled = false; }
   });
   loadLikeState(mediaId, b);
@@ -128,8 +245,24 @@ function makeLikeButton(mediaId) {
 function makeCommentButton(mediaId, count) {
   const b = document.createElement('button');
   b.className = 'inline-flex items-center gap-1 rounded-full border border-white/30 bg-black/50 px-3 py-1 text-sm font-semibold text-white';
-  b.innerHTML = `<span class="text-xl" style="line-height:1">💬</span><span class="comment-count">${count || 0}</span>`;
-  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openComments(mediaId); };
+  b.innerHTML = `<span class="text-xl" style="line-height:1">💬</span><span class="comment-count">${esc(count || 0)}</span>`;
+  b.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openComments(mediaId);
+  };
+  return b;
+}
+
+function makeShareButton(item) {
+  const b = document.createElement('button');
+  b.className = 'inline-flex items-center gap-1 rounded-full border border-white/30 bg-black/50 px-3 py-1 text-sm font-semibold text-white';
+  b.textContent = '📤 Share';
+  b.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openShareModal({ key: item.key, type: 'video', title: item.title, creator: item.creator });
+  };
   return b;
 }
 
@@ -137,13 +270,40 @@ function recordView(mediaId) {
   const key = 'viewed:' + mediaId;
   if (sessionStorage.getItem(key)) return;
   sessionStorage.setItem(key, '1');
-  fetch('/api/views', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mediaId, visitorId }) }).catch(() => {});
+  fetch('/api/views', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mediaId, visitorId })
+  }).catch(() => {});
+}
+
+async function deleteReel(key, card) {
+  if (!confirm('Delete this reel permanently?')) return;
+  try {
+    const r = await fetch('/api/media/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key })
+    });
+    if (r.ok) {
+      card.remove();
+      alert('Reel deleted.');
+    } else {
+      const d = await r.json().catch(() => ({}));
+      alert(d.error || 'Could not delete.');
+    }
+  } catch { alert('Network error.'); }
 }
 
 function renderReels(items) {
   reelsFeed.replaceChildren();
-  if (!items.length) { reelsStatus.textContent = 'No videos yet.'; return; }
+  if (!items.length) {
+    reelsStatus.textContent = 'No videos yet.';
+    return;
+  }
   reelsStatus.textContent = '';
+  allLoadedItems = items;
+
   items.forEach(item => {
     const card = document.createElement('article');
     card.className = 'reel-card';
@@ -156,11 +316,20 @@ function renderReels(items) {
     const video = document.createElement('video');
     video.dataset.src = item.url;
     video.poster = item.url + '#t=0.1';
-    video.controls = false; video.muted = true; video.loop = true; video.playsInline = true; video.preload = 'metadata';
+    video.controls = false;
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
 
     video.addEventListener('loadeddata', () => loadingOverlay.classList.add('hidden'));
     video.addEventListener('canplay', () => loadingOverlay.classList.add('hidden'));
-    video.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (video.paused) video.play().catch(()=>{}); else video.pause(); });
+    video.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    });
     video.addEventListener('play', () => recordView(item.key));
 
     const speedBox = document.createElement('div');
@@ -169,7 +338,13 @@ function renderReels(items) {
       const btn = document.createElement('button');
       btn.className = 'speed-btn' + (i === 0 ? ' active' : '');
       btn.textContent = s + 'x';
-      btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); video.playbackRate = s; speedBox.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active')); btn.classList.add('active'); };
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        video.playbackRate = s;
+        speedBox.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active'));
+        btn.classList.add('active');
+      };
       speedBox.appendChild(btn);
     });
 
@@ -183,12 +358,11 @@ function renderReels(items) {
     title.className = 'text-lg font-bold';
     title.textContent = item.title || 'Untitled';
 
-    // ⭐ Profile Pic and Name together
     const creator = document.createElement('div');
     creator.className = 'mt-1 mb-3 flex items-center gap-2 cursor-pointer group';
     creator.innerHTML = `
-      <img src="${item.creatorPic || 'https://ui-avatars.com/api/?name='+encodeURIComponent(item.creator||'U')}" class="w-7 h-7 rounded-full object-cover border border-gray-600 group-hover:border-white transition">
-      <span class="text-sm text-gray-300 group-hover:text-white transition">by ${item.creator || 'Anonymous'}</span>
+      <img src="${esc(item.creatorPic || 'https://ui-avatars.com/api/?name=' + encodeURIComponent(item.creator || 'U'))}" class="w-7 h-7 rounded-full object-cover border border-gray-600 group-hover:border-white transition">
+      <span class="text-sm text-gray-300 group-hover:text-white transition">by ${esc(item.creator || 'Anonymous')}</span>
     `;
     creator.onclick = (e) => {
       e.stopPropagation();
@@ -200,9 +374,22 @@ function renderReels(items) {
     };
 
     const actions = document.createElement('div');
-    actions.className = 'flex items-center gap-3 mt-2';
+    actions.className = 'flex items-center gap-3 mt-2 flex-wrap';
     actions.append(makeLikeButton(item.key));
     actions.append(makeCommentButton(item.key, item.comments || 0));
+    actions.append(makeShareButton(item));
+
+    if (me && item.creatorEmail && item.creatorEmail.toLowerCase() === me.email) {
+      const delBtn = document.createElement('button');
+      delBtn.className = 'inline-flex items-center gap-1 rounded-full border border-red-500/50 bg-black/50 px-3 py-1 text-sm font-semibold text-red-400';
+      delBtn.textContent = '🗑️ Delete';
+      delBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        deleteReel(item.key, card);
+      };
+      actions.append(delBtn);
+    }
 
     details.append(title, creator, actions);
     card.append(loadingOverlay, video, viewBadge, speedBox, details);
@@ -219,31 +406,142 @@ function setupPlayback() {
       const video = entry.target.querySelector('video');
       if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
         document.querySelectorAll('video').forEach(v => { if (v !== video) v.pause(); });
-        if (!video.src) { video.src = video.dataset.src; video.load(); }
-        video.play().then(() => { video.muted = false; }).catch(()=>{});
-      } else { video.pause(); }
+        if (!video.src) {
+          video.src = video.dataset.src;
+          video.load();
+        }
+        video.play().then(() => { video.muted = false; }).catch(() => {});
+      } else {
+        video.pause();
+      }
     });
   }, { root: reelsFeed, threshold: [0, 0.6, 1] });
   cards.forEach(c => io.observe(c));
 }
 
+// Share modal
+function openShareModal(media) {
+  if (!me) { alert('Please sign in to share reels.'); return; }
+  currentShareMedia = media;
+  $('shareMediaLabel').textContent = `Reel: ${media.title || media.key}`;
+  $('shareUserSearch').value = '';
+  $('shareCaption').value = '';
+  $('shareStatus').textContent = '';
+  $('shareModal').classList.remove('hidden');
+  loadShareRecipients('');
+}
+function closeShareModal() {
+  $('shareModal').classList.add('hidden');
+  currentShareMedia = null;
+}
+$('closeShareBtn').onclick = closeShareModal;
+
+async function loadShareRecipients(q) {
+  const list = $('shareRecipientsList');
+  list.innerHTML = '<p class="text-xs text-gray-500 text-center py-2">Loading...</p>';
+  try {
+    const urls = q ? [`/api/users/list?q=${encodeURIComponent(q)}`] : ['/api/friends/list', '/api/conversations'];
+    const responses = await Promise.all(urls.map(u => fetch(u).catch(() => null)));
+    const map = new Map();
+    for (const r of responses) {
+      if (!r || !r.ok) continue;
+      const data = await r.json();
+      if (Array.isArray(data)) {
+        data.forEach(u => {
+          if (!u.email || !me || u.email.toLowerCase() === me.email) return;
+          if (!map.has(u.email)) map.set(u.email, u);
+        });
+      }
+    }
+    shareRecipients = Array.from(map.values());
+    list.innerHTML = '';
+    if (!shareRecipients.length) {
+      list.innerHTML = '<p class="text-xs text-gray-500 text-center py-2">No people found.</p>';
+      return;
+    }
+    shareRecipients.forEach(u => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'w-full flex items-center gap-3 p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-left';
+      const img = document.createElement('img');
+      img.src = u.picture || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name || u.email)}`;
+      img.className = 'w-9 h-9 rounded-full object-cover';
+      const info = document.createElement('div');
+      info.className = 'min-w-0 flex-1';
+      const name = document.createElement('p');
+      name.className = 'text-sm font-bold truncate text-white';
+      name.textContent = u.name || u.email;
+      const email = document.createElement('p');
+      email.className = 'text-xs text-gray-400 truncate';
+      email.textContent = u.email;
+      info.append(name, email);
+      row.append(img, info);
+      row.addEventListener('click', () => sendShare(u));
+      list.appendChild(row);
+    });
+  } catch {
+    list.innerHTML = '<p class="text-xs text-red-400 text-center py-2">Failed.</p>';
+  }
+}
+
+let shareSearchTimeout;
+$('shareUserSearch').addEventListener('input', () => {
+  clearTimeout(shareSearchTimeout);
+  const q = $('shareUserSearch').value.trim();
+  shareSearchTimeout = setTimeout(() => loadShareRecipients(q), 350);
+});
+
+async function sendShare(user) {
+  if (!currentShareMedia) return;
+  const caption = $('shareCaption').value.trim();
+  $('shareStatus').textContent = 'Sending...';
+  try {
+    const r = await fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: user.email, body: caption, mediaId: currentShareMedia.key })
+    });
+    if (r.ok) {
+      $('shareStatus').textContent = `Shared with ${user.name || user.email}!`;
+      setTimeout(() => closeShareModal(), 700);
+    } else {
+      const d = await r.json().catch(() => ({}));
+      $('shareStatus').textContent = d.error || 'Failed.';
+    }
+  } catch { $('shareStatus').textContent = 'Network error.'; }
+}
+
 async function load() {
   try {
     reelsStatus.textContent = 'Loading…';
-    const r = await fetch(`/api/recommendations?visitorId=${visitorId}&limit=50&t=${Date.now()}`);
+    const r = await fetch(`/api/recommendations?visitorId=${encodeURIComponent(visitorId)}&limit=50&t=${Date.now()}`);
     if (!r.ok) throw new Error('failed');
     let items = await r.json();
     if (focusKey) {
       const idx = items.findIndex(i => i.key === focusKey);
-      if (idx > 0) { const [f] = items.splice(idx, 1); items.unshift(f); }
-      else if (idx < 0) {
-        try { const all = await (await fetch('/api/media')).json(); const f = all.find(x => x.key === focusKey); if (f) items.unshift(f); } catch {}
+      if (idx > 0) {
+        const [f] = items.splice(idx, 1);
+        items.unshift(f);
+      } else if (idx < 0) {
+        try {
+          const all = await (await fetch('/api/media')).json();
+          const f = all.find(x => x.key === focusKey);
+          if (f && f.type === 'video') items.unshift(f);
+        } catch {}
       }
     }
     renderReels(items);
-  } catch { reelsStatus.textContent = 'Could not load reels.'; }
+  } catch {
+    reelsStatus.textContent = 'Could not load reels.';
+  }
 }
-load();
+
+(async () => {
+  await loadSession();
+  await load();
+  updateHeaderBadges();
+  setInterval(updateHeaderBadges, 20000);
+})();
 </script>
 </body>
 </html>
